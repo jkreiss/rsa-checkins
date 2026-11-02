@@ -40,7 +40,7 @@ def test_parse_titles_batches_and_retries_missing(fake_client_factory):
 def test_parse_titles_gives_up_when_still_missing(fake_client_factory):
     empty = text_response({"results": []})
     c = fake_client_factory([empty, empty])
-    with pytest.raises(ClaudeNoResult):
+    with pytest.raises(ClaudeNoResult, match=r"A Signed Ball \(JSA\)"):     # names the title it couldn't read
         parse_titles(c, "m", [("A Signed Ball (JSA)", "t", "")])
 
 
@@ -55,9 +55,11 @@ def test_research_subject_resumes_pause_turn_and_reads_tool(fake_client_factory)
     assert r.status == "retired" and r.facts[0].source_url == "https://x"
     assert c.calls[1]["messages"][-1]["role"] == "assistant" and len(c.calls[1]["messages"]) == 2
     tools = c.calls[0]["tools"]
-    assert {"type": "web_search_20260209", "name": "web_search", "max_uses": 5} in tools
+    assert {"type": "web_search_20260209", "name": "web_search", "max_uses": 3} in tools   # owner: 3 searches
     assert any(t.get("name") == "save_research" and t.get("strict") for t in tools)
     assert c.calls[0]["tool_choice"] == {"type": "auto"}
+    # lower effort for lookups (owner, 2026-11-03): less thinking, fewer searches; same on the resumed turn
+    assert c.calls[0]["output_config"] == c.calls[1]["output_config"] == {"effort": "medium"}
 
 
 def test_research_without_tool_call_raises(fake_client_factory):
@@ -137,3 +139,41 @@ def test_research_without_any_search_fails(fake_client_factory):
     reply = _save([("Hall of Fame 2002", "https://x")])
     with pytest.raises(ClaudeNoResult, match="search"):
         research_subject(fake_client_factory([reply]), "m", "Jim Kelly", "person", [])
+
+
+# ---------- picking a product Type ----------
+
+from rsa_checkins.claude_api import pick_types  # noqa: E402
+from rsa_checkins.rules import PRODUCT_TYPES, TYPE_PICK_PROMPT  # noqa: E402
+
+
+def test_pick_types_chooses_only_from_the_list(fake_client_factory):
+    items = [(1, "Babe Ruth Autographed New York Yankees Full-Size Helmet - JSA", "MLB, BS"),
+             (2, "Wayne Gretzky Autographed Edmonton Oilers Ball - JSA", "NHL, HK")]
+    reply = text_response({"results": [{"id": 1, "type": "Autographed Baseball Souvenir Helmets"},
+                                       {"id": 2, "type": "Autographed Curling Stones"},
+                                       {"id": 99, "type": "Autographed Baseballs"}]})
+    retry = text_response({"results": [{"id": 2, "type": "Autographed Hockey Photos"}]})
+    c = fake_client_factory([reply, retry])
+    # an answer off the list, or for an id not asked about, is dropped (and an off-list one asked again)
+    assert pick_types(c, "m", items) == {1: "Autographed Baseball Souvenir Helmets", 2: "Autographed Hockey Photos"}
+    kw = c.calls[0]
+    assert kw["system"] == TYPE_PICK_PROMPT
+    schema = kw["output_config"]["format"]["schema"]
+    assert schema["properties"]["results"]["items"]["properties"]["type"]["enum"] == list(PRODUCT_TYPES)
+    assert json.loads(kw["messages"][0]["content"]) == [{"id": 1, "title": items[0][1], "tags": items[0][2]},
+                                                        {"id": 2, "title": items[1][1], "tags": items[1][2]}]
+
+
+def test_pick_types_asks_again_for_missing(fake_client_factory):
+    items = [(1, "A", ""), (2, "B", "")]
+    c = fake_client_factory([text_response({"results": [{"id": 1, "type": PRODUCT_TYPES[0]}]}),
+                             text_response({"results": [{"id": 2, "type": PRODUCT_TYPES[1]}]})])
+    assert pick_types(c, "m", items) == {1: PRODUCT_TYPES[0], 2: PRODUCT_TYPES[1]}
+    assert [i["id"] for i in json.loads(c.calls[1]["messages"][0]["content"])] == [2]
+
+
+def test_pick_types_gives_up_when_still_missing(fake_client_factory):
+    c = fake_client_factory([text_response({"results": []}), text_response({"results": []})])
+    with pytest.raises(ClaudeNoResult, match="type.*'A Babe Ruth Helmet'"):
+        pick_types(c, "m", [(1, "A Babe Ruth Helmet", "")])

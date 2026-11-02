@@ -69,8 +69,9 @@ def test_problems_and_warnings_recorded(conn, tmp_path):
     notes = run_notes(conn, run_id)
     assert [(p["tab"], p["row"], p["name"]) for p in notes["problems"]] == [("jerseys", 8, "Joe Namath")]
     assert "cert" in notes["problems"][0]["reason"]
-    assert [(w["tab"], w["row"], w["name"]) for w in notes["warnings"]] == [("jerseys", 9, "Kevin Mawae")]
-    assert "mascot" in notes["warnings"][0]["warning"]
+    mascot = [w for w in notes["warnings"] if "mascot" in w["warning"]]
+    assert [(w["tab"], w["row"], w["name"]) for w in mascot] == [("jerseys", 9, "Kevin Mawae")]
+    assert any(w["name"] == "Kevin Mawae" and w["warning"].startswith("missing price") for w in notes["warnings"])
     assert not any("namath" in p["handle"] for p in _products(conn, run_id))
     assert notes["ignored_tabs"] == []
 
@@ -177,3 +178,63 @@ def test_checkin_csv_only_done(conn, tmp_path):
     run_id = _run(conn, tmp_path)
     out, _ = _csv(build_checkin_csv(conn, run_id))
     assert out == []
+
+
+# ---- Types the lookup can't find: the AI picks, the page shows them as unconfirmed ----
+
+from rsa_checkins.claude_api import ClaudeNoResult  # noqa: E402
+from rsa_checkins.worker import _prepare_pending_runs  # noqa: E402
+
+RUTH = {"sport": "Baseball", "league": "MLB", "product": "Full-Size Helmets", "rep/auth": "Authentic", "inv": 1,
+        "first-name": "Babe", "last-name": "Ruth", "team": "New York", "mascot": "Yankees", "cert": "JSA"}
+
+
+def test_sheet_fully_typed_by_code_needs_no_ai(conn, tmp_path, fake_client_factory):
+    run_id = _run(conn, tmp_path)
+    assert conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()["status"] == "ready"
+    assert all(p["product_type"] for p in _products(conn, run_id))
+    assert run_notes(conn, run_id)["unconfirmed_types"] == []
+
+
+def test_untyped_row_waits_for_the_ai(conn, tmp_path):
+    run_id = _run(conn, tmp_path, {"fs-helm": [RUTH]})
+    assert conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()["status"] == "parsing"
+    ruth = next(p for p in _products(conn, run_id) if "ruth" in p["handle"])
+    assert ruth["product_type"] == "" and json.loads(ruth["first_row"])["Type"] == ""
+
+
+def test_ai_type_is_used_and_listed_as_unconfirmed(conn, tmp_path, fake_client_factory):
+    run_id = _run(conn, tmp_path, {"fs-helm": [RUTH]})
+    ruth_id = next(p["id"] for p in _products(conn, run_id) if "ruth" in p["handle"])
+
+    def reply(kw):
+        assert kw["system"] == rules.TYPE_PICK_PROMPT
+        sent = json.loads(kw["messages"][0]["content"])
+        assert [i["id"] for i in sent] == [ruth_id]          # only the row the lookup couldn't type
+        assert "Babe Ruth" in sent[0]["title"] and "BS" in sent[0]["tags"]
+        return text_response({"results": [{"id": ruth_id, "type": "Autographed Baseball Souvenir Helmets"}]})
+
+    assert _prepare_pending_runs(conn, fake_client_factory(responder=reply), "m") is True
+    assert conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()["status"] == "ready"
+    ruth = conn.execute("SELECT * FROM products WHERE id = ?", (ruth_id,)).fetchone()
+    assert ruth["product_type"] == "Autographed Baseball Souvenir Helmets"
+    assert json.loads(ruth["first_row"])["Type"] == "Autographed Baseball Souvenir Helmets"   # clean type in the CSV
+    assert run_notes(conn, run_id)["unconfirmed_types"] == [
+        {"tab": "fs-helm", "row": 4, "name": "Babe Ruth", "suspected": "Autographed Baseball Souvenir Helmets"}]
+    assert ruth["kind"] == "signed" and ruth["team"] == "New York Yankees"     # check-in values kept
+
+
+def test_ai_type_failure_stops_the_run_with_try_again(conn, tmp_path, fake_client_factory):
+    run_id = _run(conn, tmp_path, {"fs-helm": [RUTH]})
+    _prepare_pending_runs(conn, fake_client_factory(responder=lambda kw: ClaudeNoResult("no")), "m")
+    run = conn.execute("SELECT status, error FROM runs WHERE id = ?", (run_id,)).fetchone()
+    assert run["status"] == "error" and "no" in run["error"]
+
+
+def test_worker_logs_picked_types(conn, tmp_path, fake_client_factory):
+    from rsa_checkins.jobs import recent_events
+    run_id = _run(conn, tmp_path, {"fs-helm": [RUTH]})
+    ruth_id = next(p["id"] for p in _products(conn, run_id) if "ruth" in p["handle"])
+    _prepare_pending_runs(conn, fake_client_factory(
+        [text_response({"results": [{"id": ruth_id, "type": "Autographed Baseball Souvenir Helmets"}]})]), "m")
+    assert recent_events(conn)[0]["message"] == f"Picked 1 product type for run {run_id}"

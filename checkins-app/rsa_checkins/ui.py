@@ -96,6 +96,7 @@ class RunPage:
     build_csv: Callable[[sqlite3.Connection, int], bytes]
     download_suffix: str                          # import file: "<upload name>-<suffix>.csv"
     started_details: Callable[[sqlite3.Connection, int], None] | None = None     # under the progress
+    parsing_text: str = STATUS_WORDS["parsing"]   # while the worker prepares the run
 
 
 def download_name(upload_name: str, suffix: str) -> str:
@@ -125,7 +126,8 @@ def run_picker(conn: sqlite3.Connection, page: RunPage) -> int:
         st.info(page.empty_text)
         st.stop()
     ids = [r["id"] for r in runs]
-    labels = {r["id"]: f"{page.noun} {r['id']} · {r['filename']} · {STATUS_WORDS[r['status']]} · "
+    words = {**STATUS_WORDS, "parsing": page.parsing_text}
+    labels = {r["id"]: f"{page.noun} {r['id']} · {r['filename']} · {words[r['status']]} · "
                        f"{r['created_at'][:16].replace('T', ' ')}" for r in runs}
     chosen = st.session_state.get(page.state_key)
     run_id = st.selectbox(page.noun, ids, index=ids.index(chosen) if chosen in ids else 0, format_func=labels.get)
@@ -142,7 +144,7 @@ def run_status(run_id: int, page: RunPage) -> None:
     pr = jobs.progress(conn, run_id)
 
     if status == "parsing":
-        st.info(STATUS_WORDS["parsing"])
+        st.info(page.parsing_text)
     elif status == "error":
         st.error(f"This {page.noun.lower()} stopped: {run['error']}")
         if st.button("Try again", key=f"try-again-{run_id}"):

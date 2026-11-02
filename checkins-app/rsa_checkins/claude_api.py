@@ -10,10 +10,14 @@ import anthropic
 from . import rules
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-WEB_SEARCH_TOOL = {"type": "web_search_20260209", "name": "web_search", "max_uses": 5}
+# At most 3 searches per player lookup (owner, 2026-11-03; was 5): search results are most of the cost.
+WEB_SEARCH_TOOL = {"type": "web_search_20260209", "name": "web_search", "max_uses": 3}
 MAX_TOKENS = 16000
 PARSE_BATCH = 50
 MAX_PAUSE_CONTINUATIONS = 5
+# Player lookups run below the model's default ("high"): less thinking, fewer searches (owner, 2026-11-03).
+# Facts are still kept only when their source came up in the searches.
+RESEARCH_EFFORT = "medium"
 
 log = logging.getLogger(__name__)
 
@@ -108,19 +112,51 @@ def _parse_batch(client, model: str, items: list[tuple[str, str, str]]) -> dict[
     return out
 
 
-def parse_titles(client, model: str, items: list[tuple[str, str, str]]) -> dict[str, TitleParse]:
-    out: dict[str, TitleParse] = {}
+def _batched_with_retry(items: list[tuple], ask, failed: str, title_at: int) -> dict:
+    """Ask Claude about items PARSE_BATCH at a time, keyed by each item's first value. Anything it skips is
+    asked once more; still missing -> ClaudeNoResult naming the first such item's title (item[title_at])."""
+    out: dict = {}
     for i in range(0, len(items), PARSE_BATCH):
         batch = items[i:i + PARSE_BATCH]
-        got = _parse_batch(client, model, batch)
+        got = ask(batch)
         missing = [it for it in batch if it[0] not in got]
         if missing:
-            got.update(_parse_batch(client, model, missing))
-            still = [it[0] for it in batch if it[0] not in got]
+            got.update(ask(missing))
+            still = [it for it in batch if it[0] not in got]
             if still:
-                raise ClaudeNoResult(f"Couldn't read {len(still)} title(s), e.g. {still[0]!r}")
+                raise ClaudeNoResult(failed.format(n=len(still), example=still[0][title_at]))
         out.update(got)
     return out
+
+
+def parse_titles(client, model: str, items: list[tuple[str, str, str]]) -> dict[str, TitleParse]:
+    return _batched_with_retry(items, lambda batch: _parse_batch(client, model, batch),
+                               "Couldn't read {n} title(s), e.g. {example!r}", title_at=0)
+
+
+# ---------- picking a product Type (check-in rows the lookup can't type) ----------
+
+def _type_schema() -> dict:
+    item = _schema({"id": {"type": "integer"}, "type": {"type": "string", "enum": list(rules.PRODUCT_TYPES)}})
+    return _schema({"results": {"type": "array", "items": item}})
+
+
+def _pick_batch(client, model: str, items: list[tuple[int, str, str]]) -> dict[int, str]:
+    payload = [{"id": i, "title": t, "tags": tg} for i, t, tg in items]
+    response = call(
+        client, model=model, max_tokens=MAX_TOKENS, system=rules.TYPE_PICK_PROMPT,
+        messages=[{"role": "user", "content": json.dumps(payload)}],
+        output_config={"format": {"type": "json_schema", "schema": _type_schema()}},
+    )
+    wanted = {i for i, _, _ in items}
+    return {r["id"]: r["type"] for r in _json_text(response).get("results", [])
+            if r.get("id") in wanted and r.get("type") in rules.PRODUCT_TYPES}
+
+
+def pick_types(client, model: str, items: list[tuple[int, str, str]]) -> dict[int, str]:
+    """(id, title, tags) -> id: a type from rules.PRODUCT_TYPES. Asks once more for any it skipped."""
+    return _batched_with_retry(items, lambda batch: _pick_batch(client, model, batch),
+                               "Couldn't pick a product type for {n} item(s), e.g. {example!r}", title_at=1)
 
 
 # ---------- research ----------
@@ -191,6 +227,7 @@ def research_subject(client, model: str, name: str, kind: str, example_titles: l
         response = call(
             client, model=model, max_tokens=MAX_TOKENS, system=rules.RESEARCH_PROMPT, messages=messages,
             tools=[WEB_SEARCH_TOOL, _SAVE_RESEARCH_TOOL], tool_choice={"type": "auto"},
+            output_config={"effort": RESEARCH_EFFORT},
         )
         n, found = _searched_urls(response.content)
         searches, urls = searches + n, urls | found

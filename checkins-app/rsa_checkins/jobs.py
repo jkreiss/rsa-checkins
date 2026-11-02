@@ -9,7 +9,7 @@ from pathlib import Path
 from . import checkin_build, players
 from .checkin_sheet import read_workbook
 from .config import TEMPLATE_COLUMNS
-from .claude_api import WORK_ERRORS, Research
+from .claude_api import WORK_ERRORS, Research, pick_types
 from .db import iso, now_iso, transaction
 from .shopify_export import NEW_STYLE_MARKER, needs_description, read_export
 from .teams import match_team
@@ -52,7 +52,8 @@ def _slug(text: str) -> str:
 
 
 def create_checkin_run(conn: sqlite3.Connection, upload_path: Path, filename: str) -> int:
-    """A run for a check-in workbook. Rows are built here, so it starts 'ready' (no title parsing).
+    """A run for a check-in workbook. Rows are built here, so it starts 'ready', or 'parsing' when some row
+    has no Type: the worker then has the AI pick those types before the preview (_prepare_checkin_types).
 
     Raises CheckinFormatError when the file isn't a check-in workbook."""
     sheet = read_workbook(upload_path)
@@ -67,13 +68,17 @@ def create_checkin_run(conn: sqlite3.Connection, upload_path: Path, filename: st
     tabs: dict[str, int] = {}
     for b in built:
         tabs[b.tab] = tabs.get(b.tab, 0) + 1
-    notes = {"tabs": tabs, "problems": problems, "warnings": warnings, "ignored_tabs": sheet.ignored_tabs}
+    untyped = [b for b in built if not b.product_type]
+    notes = {"tabs": tabs, "problems": problems, "warnings": warnings, "ignored_tabs": sheet.ignored_tabs,
+             "untyped": [], "unconfirmed_types": []}
     now = now_iso()
     with transaction(conn):
         run_id = conn.execute(
             "INSERT INTO runs (created_at, filename, upload_path, input_kind, header, include_drafts, status, notes) "
-            "VALUES (?, ?, ?, 'checkin_sheet', ?, 1, 'ready', ?)",
-            (now, filename, str(upload_path), json.dumps(TEMPLATE_COLUMNS), json.dumps(notes)),
+            "VALUES (?, ?, ?, 'checkin_sheet', ?, 1, ?, ?)",
+            # rows with no Type wait for the worker's AI pick ('parsing') before the preview
+            (now, filename, str(upload_path), json.dumps(TEMPLATE_COLUMNS), "parsing" if untyped else "ready",
+             json.dumps(notes)),
         ).lastrowid
         used: dict[str, int] = {}
         for b in built:
@@ -87,6 +92,9 @@ def create_checkin_run(conn: sqlite3.Connection, upload_path: Path, filename: st
                  b.seo_title, b.auth, now),
             ).lastrowid
             _link_subject(conn, pid, b.player, "person", 0)
+            if not b.product_type:
+                notes["untyped"].append({"tab": b.tab, "row": b.row, "name": b.player, "product_id": pid})
+        conn.execute("UPDATE runs SET notes = ? WHERE id = ?", (json.dumps(notes), run_id))
     return run_id
 
 
@@ -131,14 +139,17 @@ def _reuse_previous(conn, product_id: int, run_id: int, product) -> None:
     )
 
 
-def prepare_run(conn: sqlite3.Connection, client, model: str, run_id: int) -> None:
+def prepare_run(conn: sqlite3.Connection, client, model: str, run_id: int) -> str:
+    """The worker's AI step before the preview. Returns the line for the activity log."""
+    if conn.execute("SELECT input_kind FROM runs WHERE id = ?", (run_id,)).fetchone()["input_kind"] == "checkin_sheet":
+        return _prepare_checkin_types(conn, client, model, run_id)
     rows = conn.execute("SELECT id, title, product_type, tags FROM products WHERE run_id = ? AND state = 'pending' "
                         "ORDER BY id", (run_id,)).fetchall()
     try:
         parses = parses_for(conn, client, model, [(r["title"], r["product_type"], r["tags"]) for r in rows])
     except WORK_ERRORS as e:
         conn.execute("UPDATE runs SET status = 'error', error = ? WHERE id = ?", (str(e), run_id))
-        return
+        return f"Couldn't read the titles for run {run_id}"
     with transaction(conn):
         for r in rows:
             parse = parses[r["title"]]
@@ -150,6 +161,31 @@ def prepare_run(conn: sqlite3.Connection, client, model: str, run_id: int) -> No
             for pos, name in enumerate(parse.subjects):
                 _link_subject(conn, r["id"], name, subject_kind, pos)
         conn.execute("UPDATE runs SET status = 'ready', error = NULL WHERE id = ?", (run_id,))
+    n = conn.execute("SELECT COUNT(*) FROM products WHERE run_id = ? AND kind IS NOT NULL", (run_id,)).fetchone()[0]
+    return f"Read {n} product titles for run {run_id}"
+
+
+def _prepare_checkin_types(conn: sqlite3.Connection, client, model: str, run_id: int) -> str:
+    """The AI picks a Type for check-in rows the lookup couldn't type; the page lists them as unconfirmed."""
+    notes = run_notes(conn, run_id)
+    ids = [u["product_id"] for u in notes["untyped"]]
+    rows = {r["id"]: r for r in conn.execute(
+        f"SELECT id, title, tags, first_row FROM products WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    try:
+        picked = pick_types(client, model, [(i, rows[i]["title"], rows[i]["tags"]) for i in ids])
+    except WORK_ERRORS as e:
+        conn.execute("UPDATE runs SET status = 'error', error = ? WHERE id = ?", (str(e), run_id))
+        return f"Couldn't pick the product types for run {run_id}"
+    notes["unconfirmed_types"] = [{"tab": u["tab"], "row": u["row"], "name": u["name"],
+                                   "suspected": picked[u["product_id"]]} for u in notes["untyped"]]
+    with transaction(conn):
+        for i in ids:
+            columns = {**json.loads(rows[i]["first_row"]), "Type": picked[i]}
+            conn.execute("UPDATE products SET product_type = ?, first_row = ? WHERE id = ?",
+                         (picked[i], json.dumps(columns), i))
+        conn.execute("UPDATE runs SET status = 'ready', error = NULL, notes = ? WHERE id = ?",
+                     (json.dumps(notes), run_id))
+    return f"Picked {len(ids)} product type{'s' if len(ids) != 1 else ''} for run {run_id}"
 
 
 def retry_prepare(conn: sqlite3.Connection, run_id: int) -> None:

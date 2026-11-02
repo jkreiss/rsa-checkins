@@ -27,11 +27,7 @@ def _prepare_pending_runs(conn: sqlite3.Connection, client, model: str) -> bool:
         if run is None:
             return False
         log.info("preparing run %s", run["id"])
-        jobs.prepare_run(conn, client, model, run["id"])
-        n = conn.execute("SELECT COUNT(*) FROM products WHERE run_id = ? AND kind IS NOT NULL", (run["id"],)).fetchone()[0]
-        status = conn.execute("SELECT status FROM runs WHERE id = ?", (run["id"],)).fetchone()["status"]
-        jobs.log_event(conn, f"Read {n} product titles for run {run['id']}" if status == "ready"
-                       else f"Couldn't read the titles for run {run['id']}")
+        jobs.log_event(conn, jobs.prepare_run(conn, client, model, run["id"]))
         return True
     finally:
         _prepare_lock.release()

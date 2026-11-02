@@ -88,11 +88,11 @@ def test_alt_text():
 
 
 def test_tags():
-    assert tags_for("jerseys", KEENAN_AUTH) == "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, Imported"
-    assert tags_for("jerseys", {**KEENAN_CUSTOM, "model": ""}) == "Jerseys, Current, Colts, Custom, NFL, FB, Imported"
-    assert tags_for("fs-helm", GRIESE) == "Dolphins, Authentic, NFL, FB, HOF, Imported"
+    assert tags_for("jerseys", KEENAN_AUTH) == "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, imported"
+    assert tags_for("jerseys", {**KEENAN_CUSTOM, "model": ""}) == "Jerseys, Current, Colts, Custom, NFL, FB, imported"
+    assert tags_for("fs-helm", GRIESE) == "Dolphins, Authentic, NFL, FB, HOF, imported"
     assert tags_for("minis", BRADSHAW) == "Steelers, NFL, FB"
-    assert tags_for("fb-balls", CROSBY) == "NFL, Raiders, Imported, GOLD BAG, FB"
+    assert tags_for("fb-balls", CROSBY) == "NFL, Raiders, imported, GOLD BAG, FB"
     baseball = tags_for("fs-helm", {**GRIESE, "sport": "Baseball"}).split(", ")
     assert "BS" in baseball and "FB" not in baseball
 
@@ -100,7 +100,7 @@ def test_tags():
 def test_bag_from_the_tag_column_when_green_gold_is_blank():
     bo = _v(jersey_type="Custom", first="Bo", last="Jackson", city="Los Angeles", mascot="Raiders", cert="Beckett",
             tags="GOLD BAG, Raiders")
-    assert tags_for("jerseys", bo) == "Jerseys, Raiders, Custom, NFL, GOLD BAG, FB, Imported"
+    assert tags_for("jerseys", bo) == "Jerseys, Raiders, Custom, NFL, GOLD BAG, FB, imported"
     bradshaw = {**BRADSHAW, "tags": "Steelers, gold bag"}
     assert tags_for("minis", bradshaw) == "Steelers, NFL, GOLD BAG, FB"
 
@@ -114,7 +114,7 @@ def test_green_gold_column_wins_over_the_tag_column():
 def test_other_sheet_tags_are_added_once():
     keenan = {**KEENAN_AUTH, "tags": "Colts, GREEN BAG, Rookie, nfl,  , Pro Bowl"}
     assert tags_for("jerseys", keenan) == \
-        "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, Imported, Rookie, Pro Bowl"
+        "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, imported, Rookie, Pro Bowl"
 
 
 @pytest.mark.parametrize("sport,code", [("Football", "FB"), ("baseball", "BS"), ("Hockey", "HK"),
@@ -138,7 +138,8 @@ def test_cert_name():
 
 # ---- Task 3: one row -> every Shopify column ----
 
-from rsa_checkins.checkin_build import Built, Problem, build, money, whole  # noqa: E402
+from rsa_checkins.checkin_build import Built, Problem, build, money, type_for, whole  # noqa: E402
+from rsa_checkins.rules import PRODUCT_TYPES  # noqa: E402
 from rsa_checkins.checkin_sheet import RawRow, read_workbook  # noqa: E402
 from rsa_checkins.config import (METAFIELD_AUTHENTICITY, METAFIELD_LEAGUE, METAFIELD_PLAYER,  # noqa: E402
                                  METAFIELD_SPORT, METAFIELD_TEAM, METAFIELD_WHOLESALE, TEMPLATE_COLUMNS)
@@ -175,7 +176,7 @@ def test_build_keenan_authentic(sheet):
     assert c["Variant Inventory Qty"] == "15"
     assert c["Variant Grams"] == "896"
     assert c["Variant Weight Unit"] == "oz"
-    assert c["Tags"] == "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, Imported"
+    assert c["Tags"] == "Jerseys, Current, Colts, Authentic, NFL, GREEN BAG, FB, imported"
     assert c["SEO Title"] == "Keenan Allen Autographed Indianapolis Jersey - JSA Authentication"
     assert c["Image Alt Text"] == "Keenan Allen Autographed Jersey"
     assert (c[METAFIELD_AUTHENTICITY], c[METAFIELD_LEAGUE], c[METAFIELD_PLAYER], c[METAFIELD_SPORT],
@@ -188,9 +189,41 @@ def test_build_keenan_authentic(sheet):
     assert (b.auth, b.player, b.seo_title) == ("JSA", "Keenan Allen", c["SEO Title"])
 
 
-def test_build_other_tabs_have_no_type(sheet):
-    c = build(_row(sheet, "Griese")).columns
-    assert c["Type"] == ""
+def test_product_types_list_is_clean():
+    assert len(PRODUCT_TYPES) == 59 and len(set(PRODUCT_TYPES)) == 59
+    for added in ("Framed Basketball Jerseys", "Framed Hockey Jerseys", "Framed Soccer Jerseys",
+                  "Autographed Hockey Collectibles", "Autographed Soccer Collectibles",
+                  "Autographed Baseball Replica Helmets"):      # added 2026-11-03 (owner)
+        assert added in PRODUCT_TYPES
+    assert all(t and t.strip() == t for t in PRODUCT_TYPES)
+    assert "Autographed Movie Memorabilia" in PRODUCT_TYPES
+    assert "Autographed Movie Memorbilia" not in PRODUCT_TYPES
+
+
+@pytest.mark.parametrize("tab, sport, expected", [
+    ("jerseys", "Football", "Autographed Football Jerseys"),
+    ("jerseys", "hockey", "Autographed Hockey Jerseys"),
+    ("jerseys", "Entertainment", "Autographed Entertainment Jerseys"),
+    ("fs-helm", "Football", "Autographed Football Full-Size Helmets"),
+    ("minis", "Football", "Autographed Football Mini Helmets"),
+    ("minis", "Baseball", "Autographed Baseball Mini Helmets"),
+    ("fb-balls", "Football", "Autographed Footballs"),
+    ("fs-helm", "Baseball", ""),      # no "Autographed Baseball Full-Size Helmets" on the list: the AI picks
+    ("fb-balls", "Basketball", "Autographed Basketballs"),
+    ("fb-balls", "Soccer", "Autographed Soccer Balls"),
+    ("fb-balls", "Hockey", ""),
+    ("jerseys", "", ""),
+])
+def test_type_for(tab, sport, expected):
+    assert type_for(tab, _v(sport=sport)) == expected
+
+
+def test_build_other_tabs_get_type(sheet):
+    b = build(_row(sheet, "Griese"))
+    c = b.columns
+    assert c["Type"] == b.product_type == "Autographed Football Full-Size Helmets"
+    assert build(_row(sheet, "Bradshaw")).columns["Type"] == "Autographed Football Mini Helmets"
+    assert build(_row(sheet, "Kelce")).columns["Type"] == "Autographed Footballs"
     assert c[METAFIELD_SPORT] == "Football"
     assert c[METAFIELD_TEAM] == "Miami Dolphins"
     assert c["Variant Grams"] == "3584"
@@ -206,7 +239,7 @@ def test_ncaa_team_blank(sheet):
 def test_mascot_looked_up(sheet):
     jaws = build(_row(sheet, "Jaworski"))
     assert jaws.columns[METAFIELD_TEAM] == "Philadelphia Eagles"
-    assert jaws.warnings == []
+    assert not any("mascot" in w for w in jaws.warnings)
     assert "Eagles" in jaws.columns["Tags"]
     blount = build(_row(sheet, "Blount"))
     assert blount.columns[METAFIELD_TEAM] == "Tampa Bay Buccaneers"
@@ -258,3 +291,139 @@ def test_money(value, out):
 @pytest.mark.parametrize("value,out", [("15", "15"), ("", ""), ("1.5", None), ("ten", None)])
 def test_whole(value, out):
     assert whole(value) == out
+
+
+# ---------- the newer 13-tab layout ----------
+
+from checkin_fixture import make_new_workbook  # noqa: E402
+
+
+@pytest.fixture
+def new_built(tmp_path):
+    out = {}
+    for raw in read_workbook(make_new_workbook(tmp_path / "n.xlsx")).rows:
+        key = raw.values["last"] + ("/" + raw.values["desc"] if raw.values["last"] == "Mathis" else "")
+        out[key] = build(raw)
+    return out
+
+
+def test_new_layout_titles(new_built):
+    titles = {k: b.title for k, b in new_built.items()}
+    assert titles == {
+        "Mathis/Black Numbers": "Terance Mathis Autographed Atlanta White Black Numbers Football Jersey - JSA",
+        "Mathis/Red Numbers": "Terance Mathis Autographed Atlanta White Red Numbers Football Jersey - JSA",
+        "Clowney": "Jadeveon Clowney Autographed College Red Football Jersey - JSA",
+        "Semien": "Marcus Semien Autographed Texas Rangers Rawlings Official MLB World Series 2023 Baseball "
+                  "23 WS Champs Inscription - Beckett",
+        "Williams": "Dick Williams Autographed Official National League Baseball - JSA",
+        "Alvarez": "Yordan Alvarez Autographed Houston Astros Louisville Slugger Official MLB Black Baseball Bat "
+                   "22 WS Winning 3 Run HR Inscription - Beckett",
+        "Dawson": "Andre Dawson Autographed Chicago Cubs Souvenir MLB Baseball Batting Helmet - JSA",
+        "Tatis": "Fernando Tatis Autographed San Diego Padres Replica MLB Baseball Batting Helmet "
+                 "El Nino Inscription - Beckett",
+        "Wall": "John Wall Autographed Washington Wizards NBA Signature Series Wizards Logo Basketball - JSA",
+        "Grubauer": "Philipp Grubauer Autographed Washington White Framed Hockey Jersey - Beckett",
+        "Cox": "Bobby Cox Autographed Atlanta Braves Fielding Baseball 8x10 Photo HOF 2014 Inscription - JSA",
+        "Hoffman": "Trevor Hoffman Autographed Hall of Fame Postcard - JSA",
+        "Hull": "Bobby Hull Autographed Chicago Blackhawks Funko - Beckett",
+        "Chase": "Chevy Chase Autographed White Caddyshack Flag - Beckett",
+        "Trottier": "Bryan Trottier Autographed New York Islanders Puck HOF 97 Inscription - JSA",
+    }
+
+
+def test_new_layout_types(new_built):
+    types = {k: b.product_type for k, b in new_built.items()}
+    assert types == {
+        "Mathis/Black Numbers": "Autographed Football Jerseys", "Mathis/Red Numbers": "Autographed Football Jerseys",
+        "Clowney": "Autographed Football Jerseys", "Semien": "Autographed Baseballs",
+        "Williams": "Autographed Baseballs", "Alvarez": "Autographed Baseball Bats",
+        "Dawson": "Autographed Baseball Souvenir Helmets", "Tatis": "Autographed Baseball Replica Helmets",
+        "Wall": "Autographed Basketballs", "Grubauer": "Framed Hockey Jerseys",
+        "Cox": "Autographed Baseball Photos", "Hoffman": "",                  # postcard: the AI picks
+        "Hull": "Autographed Hockey Collectibles", "Chase": "Autographed Movie Memorabilia",
+        "Trottier": "Autographed Hockey Collectibles",
+    }
+
+
+def test_new_layout_seo_alt_and_tags(new_built):
+    semien, cox, hull, grubauer = (new_built[k] for k in ("Semien", "Cox", "Hull", "Grubauer"))
+    assert semien.seo_title == "Marcus Semien Autographed Texas Baseball - Beckett Authentication"   # 70-char cap
+    assert semien.columns["Image Alt Text"] == "Marcus Semien Autographed Rangers Baseball"
+    assert semien.tags == "Baseballs, MLB, Rangers, Current, GREEN BAG, BS, imported"
+    assert cox.seo_title == "Bobby Cox Autographed Atlanta Braves 8x10 Photo - JSA Authentication"
+    assert cox.tags == "Photos, 8x10, MLB, Braves, BS, imported"
+    assert hull.tags == "NHL, Blackhawks, HK, imported"
+    assert grubauer.seo_title == "Philipp Grubauer Autographed Framed Jersey - Beckett Authentication"
+    assert grubauer.columns["Image Alt Text"] == "Philipp Grubauer Autographed Framed Jersey"
+    assert grubauer.tags == "Framed Jerseys, Capitals, Custom, NHL, HK, imported"
+    assert new_built["Alvarez"].tags == "Baseball Bats, MLB, Astros, GOLD BAG, BS, imported"
+    assert new_built["Dawson"].tags == "Souvenir Helmets, MLB, Cubs, BS, imported"
+    assert new_built["Wall"].tags == "Basketballs, NBA, Wizards, BK, imported"
+
+
+def test_new_layout_columns(new_built):
+    clowney = new_built["Clowney"].columns
+    assert clowney[METAFIELD_LEAGUE] == "NCAA" and clowney[METAFIELD_TEAM] == ""     # college: Team blank
+    alvarez = new_built["Alvarez"].columns
+    assert alvarez[METAFIELD_WHOLESALE] == "200.00"                                    # from "listed"
+    assert alvarez[METAFIELD_TEAM] == "Houston Astros" and alvarez[METAFIELD_SPORT] == "Baseball"
+
+
+def test_missing_important_values_warn(new_built):
+    assert new_built["Semien"].warnings == ["missing price, compare-at price, wholesale price"]
+    assert new_built["Williams"].warnings == ["missing price, compare-at price, wholesale price"]  # no team: fine
+    assert new_built["Alvarez"].warnings == []
+    assert any("MANUAL" in w for w in new_built["Chase"].warnings)
+
+
+def test_full_size_helmet_authentic_tag_from_its_type():
+    v = _v(style="Authentic Speedflex", first="Bob", last="Griese", city="Miami", mascot="Dolphins", cert="JSA")
+    assert "Authentic" in tags_for("fs-helm", v).split(", ")
+    assert title_for("fs-helm", v).count("Authentic") == 1
+
+
+def test_baseball_wording_follows_the_store():
+    plain = _v(sport="Baseball", league="MLB", style="OML", first="Bo", last="Jackson", cert="Beckett")
+    assert title_for("bs-balls", plain) == "Bo Jackson Autographed Rawlings Official Major League Baseball - Beckett"
+    nl = {**plain, "style": "ONL"}
+    assert title_for("bs-balls", nl) == "Bo Jackson Autographed Official National League Baseball - Beckett"
+    hof = {**plain, "desc": "Hall of Fame"}           # a special ball: "Official MLB [what it is]"
+    assert title_for("bs-balls", hof) == "Bo Jackson Autographed Rawlings Official MLB Hall of Fame Baseball - Beckett"
+    rawlings_bat = _v(sport="Baseball", league="MLB", style="Rawlings", color="Blonde", first="Andre",
+                      last="Dawson", cert="JSA")
+    assert title_for("bats", rawlings_bat) == "Andre Dawson Autographed Rawlings Blonde Baseball Bat - JSA"
+
+
+# ---------- review fixes (2026-11-03) ----------
+
+_COX = dict(sport="Baseball", league="MLB", first="Bobby", last="Cox", city="Atlanta", mascot="Braves", cert="JSA")
+
+
+@pytest.mark.parametrize("size", ["8X10", "8 x 10", "8x10"])
+def test_photo_sizes_are_read_however_they_are_typed(size):
+    v = _v(**_COX, style=size, product="Photos")
+    assert title_for("photos", v) == "Bobby Cox Autographed Atlanta Braves Baseball 8x10 Photo - JSA"
+    assert tags_for("photos", v).startswith("Photos, 8x10, ")
+
+
+def test_photo_without_a_size_is_one_photo():
+    v = _v(**_COX, product="Photos")
+    assert title_for("photos", v) == "Bobby Cox Autographed Atlanta Braves Photo - JSA"
+    assert alt_text_for("photos", v) == "Bobby Cox Autographed Braves Photo"
+
+
+@pytest.mark.parametrize("tab, kw, title", [
+    ("jerseys", dict(jersey_type="Custom", city="Chicago", desc="Throwback Jersey"),
+     "Joe Smith Autographed Chicago Throwback Football Jersey - JSA"),
+    ("framed jerseys", dict(jersey_type="Authentic", city="Chicago", mascot="Bears", desc="Framed"),
+     "Joe Smith Autographed Chicago Bears Authentic NFL Framed Jersey - JSA"),
+    ("bs-balls", dict(sport="Baseball", league="MLB", style="OML", desc="World Series 2023 Baseball"),
+     "Joe Smith Autographed Rawlings Official MLB World Series 2023 Baseball - JSA"),
+])
+def test_desc_words_already_in_the_item_are_not_repeated(tab, kw, title):
+    assert title_for(tab, _v(first="Joe", last="Smith", cert="JSA", **kw)) == title
+
+
+def test_other_row_without_a_product_is_left_out():
+    p = build(RawRow("other", 5, _v(sport="Entertainment", first="Joe", last="Smith", cert="JSA")))
+    assert isinstance(p, Problem) and "product" in p.reason

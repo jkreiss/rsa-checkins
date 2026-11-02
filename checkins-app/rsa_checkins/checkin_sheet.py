@@ -10,23 +10,26 @@ from pathlib import Path
 
 import openpyxl
 
-TABS = ("jerseys", "fs-helm", "minis", "fb-balls")
+# Not read (owner, 2026-11-03): "CNGS" (changes) and "cnsmt" (consignment); they show as "Tabs not read".
+TABS = ("jerseys", "fs-helm", "minis", "fb-balls", "bs-balls", "bats", "bs-helm", "bk-balls", "framed jerseys",
+        "photos", "other")
 
 MEANINGS = ("date", "sport", "league", "product", "jersey_type", "rep_auth", "model", "style", "inv",
             "first", "last", "city", "mascot", "color", "inscription", "player_type", "cert", "bag",
-            "sku", "upc", "weight", "cost", "price", "compare", "ws", "tags")
+            "sku", "upc", "weight", "cost", "price", "compare", "ws", "tags", "desc")
 
 _COMMON = {"date": "date", "sport": "sport", "league": "league", "product": "product", "model": "model",
            "inv": "inv", "first-name": "first", "last-name": "last", "team": "city", "mascot": "mascot",
            "color": "color", "inscription": "inscription", "player-type": "player_type", "cert": "cert",
            "green/gold": "bag", "sku": "sku", "upc": "upc", "weight": "weight", "cost": "cost",
-           "price": "price", "compare": "compare", "ws": "ws", "ws price": "ws", "tag": "tags"}
-HEADER_MEANINGS = {
-    "jerseys": {**_COMMON, "type": "jersey_type"},
-    "fs-helm": {**_COMMON, "rep/auth": "rep_auth", "type": "style"},
-    "minis": {**_COMMON, "category1": "league", "type": "style"},
-    "fb-balls": {**_COMMON, "category1": "league", "type": "style"},
-}
+           "price": "price", "compare": "compare", "ws": "ws", "ws price": "ws", "tag": "tags",
+           # newer layout (2026-11): first column "c"/"b"
+           "c": "date", "b": "date", "desc": "desc"}
+# Read only where the main column is missing or blank (owner: "league" first, then "category1"; "WS", then "listed").
+FALLBACK_HEADERS = {"category1": "league", "listed": "ws"}
+_JERSEY_TABS = ("jerseys", "framed jerseys")      # their "type" is Custom / Authentic
+HEADER_MEANINGS = {tab: {**_COMMON, "rep/auth": "rep_auth",
+                         "type": "jersey_type" if tab in _JERSEY_TABS else "style"} for tab in TABS}
 REQUIRED_HEADERS = ("first-name", "last-name", "cert")
 # A row with all of these blank ends a tab's entries (rows under it only carry formula defaults).
 _ENTRY_FIELDS = ("first", "last", "cert", "inv", "price")
@@ -71,14 +74,20 @@ def _read_tab(ws, tab: str) -> list[RawRow]:
         raise CheckinFormatError(f"The {tab} tab is missing the column(s): {', '.join(missing)}.")
     meanings = HEADER_MEANINGS[tab]
     columns = {}  # meaning -> column index (first matching header wins)
+    fallbacks = {}  # meaning -> column index of its fallback header
     for i, h in enumerate(header):
         if h in meanings and meanings[h] not in columns:
             columns[meanings[h]] = i
+        elif h in FALLBACK_HEADERS and FALLBACK_HEADERS[h] not in fallbacks:
+            fallbacks[FALLBACK_HEADERS[h]] = i
     out = []
     for number, cells in enumerate(rows, start=2):
         values = {m: "" for m in MEANINGS}
         for meaning, i in columns.items():
             values[meaning] = cell_text(cells[i]) if i < len(cells) else ""
+        for meaning, i in fallbacks.items():
+            if not values[meaning] and i < len(cells):
+                values[meaning] = cell_text(cells[i])
         if not any(values[f] for f in _ENTRY_FIELDS):
             break
         if values["ws"].lower() == "x" or values["date"].lower() == "sample":

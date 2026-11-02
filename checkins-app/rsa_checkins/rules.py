@@ -5,6 +5,8 @@ Edit this file to change how descriptions, SEO titles and the fixed
 authentication/guarantee sentences read. Nothing else in the app contains
 customer-facing wording.
 """
+import json
+from pathlib import Path
 
 # Fixed sentence 2 for signed items (rotated per product). Verbatim from the original script.
 SIGNED_GUARANTEES = [
@@ -121,5 +123,39 @@ CHECKIN_FIXED_VALUES = {
     "Status": "draft",
 }
 
-# Product Type per check-in tab. Tabs not listed get no Type (owner: "don't worry about type for now").
-CHECKIN_TYPES = {"jerseys": "Autographed Football Jerseys"}
+# Every Product Type the store uses (from the inventory export). Edit product_types.json to add one.
+PRODUCT_TYPES: tuple[str, ...] = tuple(json.loads((Path(__file__).parent / "product_types.json").read_text()))
+
+# Check-in Type per tab: the first of these that's on the list ({sport} = the row's sport word,
+# {product} = its product column). No match (e.g. a replica helmet): the AI picks a type and the page shows it
+# as unconfirmed.
+CHECKIN_TYPE_PATTERNS = {
+    "jerseys": ("Autographed {sport} Jerseys",),
+    "framed jerseys": ("Framed {sport} Jerseys",),
+    "fs-helm": ("Autographed {sport} Full-Size Helmets",),
+    "minis": ("Autographed {sport} Mini Helmets",),
+    "fb-balls": ("Autographed {sport}s", "Autographed {sport} Balls"),
+    "bs-balls": ("Autographed {sport}s",),
+    "bk-balls": ("Autographed {sport}s",),
+    "bats": ("Autographed {sport} Bats",),
+    "bs-helm": ("Autographed {sport} {product}",),          # "Souvenir Helmets"
+    "photos": ("Autographed {sport} {product}",),           # "Photos"
+    "other": ("Autographed {sport} Collectibles", "Autographed {sport} Memorabilia"),
+}
+# The store's types also call entertainment items "Movie" ("Autographed Movie Memorabilia").
+TYPE_SPORT_WORDS = {"Entertainment": ("Entertainment", "Movie")}
+
+# bs-balls "type" codes, spelled out in titles as the store writes them. Rawlings makes every OML ball (owner).
+BALL_STYLE_WORDS = {"OML": "Rawlings Official Major League", "ONL": "Official National League",
+                    "OAL": "Official American League"}
+# An OML ball with a desc is a special ball: "Rawlings Official MLB Hall of Fame Baseball".
+SPECIAL_OML_WORDS = "Rawlings Official MLB"
+# Bats: "Louisville Slugger Official MLB Black Baseball Bat", as in the store's titles.
+BAT_BRAND_WORDS = {"louisville slugger": "Louisville Slugger Official MLB"}
+
+# Used only for check-in rows whose tab + sport doesn't match a type above. The answer is shown as unconfirmed.
+TYPE_PICK_PROMPT = """You assign a Shopify product Type to listings in an autographed sports and entertainment memorabilia store.
+
+You will get a JSON list of products (id, title, tags). Tags may hold sport codes: FB Football, BS Baseball, BK Basketball, HK Hockey, SC Soccer.
+
+For EACH product return its id and the one type from the allowed list that fits it best: match the sport (or entertainment) and the kind of item. When no type is exact, pick the closest one; a person will check it."""

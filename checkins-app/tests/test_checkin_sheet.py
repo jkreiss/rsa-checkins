@@ -98,7 +98,66 @@ def test_real_workbook_smoke():
     if not REAL.exists():
         pytest.skip("real check-in workbook not present")
     read = read_workbook(REAL)
-    assert {r.tab for r in read.rows} == set(TABS)
+    assert {r.tab for r in read.rows} == {"jerseys", "fs-helm", "minis", "fb-balls"}   # the older 4-tab layout
     keenan = next(r for r in read.rows if r.values["last"] == "Allen" and r.values["jersey_type"] == "Authentic")
     assert keenan.values["model"] == "Mitchell & Ness"
     assert all(r.values["ws"].lower() != "x" and r.values["date"].lower() != "sample" for r in read.rows)
+
+
+# ---------- the newer 13-tab layout ----------
+
+from checkin_fixture import make_new_workbook  # noqa: E402
+
+NEW_REAL = Path(__file__).resolve().parents[2] / "Check In Sheet.xlsx"
+
+
+@pytest.fixture
+def new_read(tmp_path):
+    return read_workbook(make_new_workbook(tmp_path / "n.xlsx"))
+
+
+def test_reads_every_product_tab_but_changes_and_consignment(new_read):
+    assert new_read.ignored_tabs == ["cnsmt", "CNGS", "ref"]      # owner: ignore changes and consignment
+    assert [(r.tab, r.values["last"]) for r in new_read.rows] == [
+        ("jerseys", "Mathis"), ("jerseys", "Mathis"), ("jerseys", "Clowney"),
+        ("bs-balls", "Semien"), ("bs-balls", "Williams"), ("bats", "Alvarez"),
+        ("bs-helm", "Dawson"), ("bs-helm", "Tatis"), ("bk-balls", "Wall"), ("framed jerseys", "Grubauer"),
+        ("photos", "Cox"), ("photos", "Hoffman"), ("other", "Hull"), ("other", "Chase"), ("other", "Trottier"),
+    ]
+
+
+def test_new_layout_meanings(new_read):
+    rows = new_read.rows
+    clowney = _find(rows, "Clowney").values
+    assert clowney["league"] == "NCAA"                       # "category1" is the league
+    assert _find(rows, "Mathis", desc="Red Numbers").values["jersey_type"] == "Custom"
+    assert _find(rows, "Alvarez").values["ws"] == "200"      # "listed" holds the wholesale price
+    semien = _find(rows, "Semien").values
+    assert (semien["style"], semien["desc"], semien["product"]) == ("OML", "World Series 2023 Baseball", "Baseballs")
+    assert _find(rows, "Dawson").values["product"] == "Souvenir Helmets"
+    assert _find(rows, "Cox").values["player_type"] == ""   # photos has no player-type column
+
+
+def test_new_real_workbook_smoke():
+    if not NEW_REAL.exists():
+        pytest.skip("new check-in workbook not present")
+    read = read_workbook(NEW_REAL)
+    assert read.ignored_tabs == ["CNGS", "cnsmt", "ref"]
+    assert {r.tab for r in read.rows} == {"jerseys", "bs-balls", "bats"}   # the other tabs hold only samples
+    assert all(r.values["league"] for r in read.rows)
+
+
+def test_league_and_ws_columns_win_over_category1_and_listed(tmp_path):
+    headers = ["date", "category1", "listed", "sport", "league", "first-name", "last-name", "cert", "inv", "WS"]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "bs-balls"
+    ws.append(headers)
+    ws.append([None, "MLB", 99, "Baseball", "NCAA", "A", "One", "JSA", 1, 40])    # both filled: league / WS win
+    ws.append([None, "MLB", 25, "Baseball", None, "B", "Two", "JSA", 1, None])    # blank: category1 / listed fill in
+    ws.append([None, "MLB", "x", "Baseball", "MLB", "C", "Three", "JSA", 1, None])  # listed x still skips
+    path = tmp_path / "both.xlsx"
+    wb.save(path)
+    rows = read_workbook(path).rows
+    assert [(r.values["last"], r.values["league"], r.values["ws"]) for r in rows] == [
+        ("One", "NCAA", "40"), ("Two", "MLB", "25")]

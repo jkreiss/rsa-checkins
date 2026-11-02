@@ -10,6 +10,13 @@ st.title("Checkins")
 
 
 def _notes_tables(notes: dict) -> None:
+    unconfirmed = notes.get("unconfirmed_types", [])
+    if unconfirmed:
+        st.subheader(f"Type unconfirmed ({len(unconfirmed)})")
+        st.warning("No type on the list matched these rows' tab and sport, so the AI picked one. "
+                   "Check each type in Shopify after the import.")
+        st.dataframe([{"Tab": u["tab"], "Row": u["row"], "Name": u["name"], "Type": f"suspected {u['suspected']}"}
+                      for u in unconfirmed], hide_index=True)
     if notes["problems"]:
         st.subheader(f"Rows left out ({len(notes['problems'])})")
         st.dataframe([{"Tab": p["tab"], "Row": p["row"], "Name": p["name"], "Reason": p["reason"]}
@@ -31,8 +38,8 @@ def _preview_details(conn, run_id, p) -> None:
 
 def _started_details(conn, run_id) -> None:
     notes = jobs.run_notes(conn, run_id)
-    if notes["problems"] or notes["warnings"] or notes["ignored_tabs"]:
-        with st.expander("Rows left out and warnings"):
+    if notes["problems"] or notes["warnings"] or notes["ignored_tabs"] or notes.get("unconfirmed_types"):
+        with st.expander("Rows left out, warnings and unconfirmed types"):
             _notes_tables(notes)
 
 
@@ -45,6 +52,7 @@ PAGE = RunPage(
                      "existing products are never changed. Every product comes in as a draft.",
     build_csv=output.build_checkin_csv,
     download_suffix="new-product-import",
+    parsing_text="Picking product types…",
 )
 
 # ---------- upload ----------

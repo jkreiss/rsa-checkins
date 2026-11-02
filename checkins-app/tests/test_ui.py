@@ -340,3 +340,31 @@ def test_download_names_follow_the_upload(upload, kind, expected):
 def test_pages_name_their_downloads():
     assert 'download_suffix="product-update-import"' in (APP_DIR / "views/run.py").read_text()
     assert 'download_suffix="new-product-import"' in (APP_DIR / "views/checkins.py").read_text()
+
+
+RUTH = {"sport": "Baseball", "league": "MLB", "product": "Full-Size Helmets", "rep/auth": "Authentic", "inv": 1,
+        "first-name": "Babe", "last-name": "Ruth", "team": "New York", "mascot": "Yankees", "cert": "JSA"}
+
+
+def test_checkins_waiting_run_says_picking_types(data_conn, tmp_path):
+    _checkin_run(data_conn, tmp_path, {"fs-helm": [RUTH]})
+    at = _app("views/checkins.py")
+    assert not at.exception
+    assert any("Picking product types" in i.value for i in at.info)
+    assert "Picking product types" in at.selectbox[0].format_func(at.selectbox[0].value)   # the picker too
+
+
+def test_checkins_preview_shows_unconfirmed_types(data_conn, tmp_path):
+    from fakes import FakeClient, text_response
+    from rsa_checkins.jobs import prepare_run
+    run_id = _checkin_run(data_conn, tmp_path, {"fs-helm": [RUTH]})
+    ruth_id = data_conn.execute("SELECT id FROM products WHERE run_id=? AND handle LIKE 'babe-ruth%'",
+                                (run_id,)).fetchone()["id"]
+    prepare_run(data_conn, FakeClient([text_response(
+        {"results": [{"id": ruth_id, "type": "Autographed Baseball Souvenir Helmets"}]})]), "m", run_id)
+    at = _app("views/checkins.py")
+    assert not at.exception
+    assert any(h.value == "Type unconfirmed (1)" for h in at.subheader)
+    assert any("the AI picked one" in w.value for w in at.warning)
+    tables = [df.value.to_string() for df in at.dataframe]
+    assert any("Babe Ruth" in t and "suspected Autographed Baseball Souvenir Helmets" in t for t in tables)
