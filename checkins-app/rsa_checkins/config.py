@@ -64,6 +64,7 @@ DEFAULT_SETTINGS = {
     "concurrency": 2,
     "output_columns": DEFAULT_OUTPUT_COLUMNS,
     "include_drafts": True,
+    "next_sku": 20000,             # check-in products: the next RSA- number to hand out
 }
 
 

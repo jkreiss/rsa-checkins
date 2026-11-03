@@ -6,11 +6,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import checkin_build, players
+from . import checkin_build, players, skus
 from .checkin_sheet import read_workbook
 from .config import TEMPLATE_COLUMNS
 from .claude_api import WORK_ERRORS, Research, pick_types
-from .db import iso, now_iso, transaction
+from .db import get_setting, iso, now_iso, set_setting, transaction
 from .shopify_export import NEW_STYLE_MARKER, needs_description, read_export
 from .teams import match_team
 from .titles import parses_for
@@ -77,6 +77,9 @@ def create_checkin_run(conn: sqlite3.Connection, upload_path: Path, filename: st
              "untyped": [], "unconfirmed_types": []}
     now = now_iso()
     with transaction(conn):
+        # SKUs typed on any row count as used, left-out rows too: fixed and uploaded again, they keep theirs
+        typed = {r.values["sku"].upper() for r in sheet.rows if r.values["sku"]}
+        notes["skus"] = _hand_out_skus(conn, built, typed)
         run_id = conn.execute(
             "INSERT INTO runs (created_at, filename, upload_path, input_kind, header, include_drafts, status, notes) "
             "VALUES (?, ?, ?, 'checkin_sheet', ?, 1, ?, ?)",
@@ -100,6 +103,25 @@ def create_checkin_run(conn: sqlite3.Connection, upload_path: Path, filename: st
                 notes["untyped"].append({"tab": b.tab, "row": b.row, "name": b.player, "product_id": pid})
         conn.execute("UPDATE runs SET notes = ? WHERE id = ?", (json.dumps(notes), run_id))
     return run_id
+
+
+def _used_skus(conn: sqlite3.Connection) -> set[str]:
+    """Every SKU stored on any product, in any run, upper-cased."""
+    rows = conn.execute("SELECT json_extract(first_row, '$.\"Variant SKU\"') FROM products")
+    return {str(r[0]).strip().upper() for r in rows if r[0] is not None and str(r[0]).strip()}
+
+
+def _hand_out_skus(conn: sqlite3.Connection, built: list, typed: set[str]) -> dict:
+    """Rows with a blank SKU get the next free RSA- numbers. typed: the upload's own SKUs, upper-cased.
+    Call inside the run's write transaction."""
+    blank = [b for b in built if not b.columns["Variant SKU"]]
+    used = _used_skus(conn) | typed
+    new, next_n = skus.hand_out(int(get_setting(conn, "next_sku")), len(blank), used)
+    for b, sku in zip(blank, new):
+        b.columns["Variant SKU"] = sku
+    if new:
+        set_setting(conn, "next_sku", next_n)
+    return {"count": len(new), "first": new[0] if new else "", "last": new[-1] if new else ""}
 
 
 def run_notes(conn: sqlite3.Connection, run_id: int) -> dict:

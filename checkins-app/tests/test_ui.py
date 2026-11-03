@@ -382,3 +382,70 @@ def test_export_upload_can_remake_descriptions(data_conn, monkeypatch):
     at.file_uploader[0].set_value(("export.csv", FIX.read_bytes(), "text/csv"))
     at.button(key="create-run").click().run()
     assert not at.exception and seen.get("remake") is True
+
+
+# ---------- SKUs ----------
+
+def test_checkins_preview_shows_sku_range(data_conn, tmp_path):
+    _checkin_run(data_conn, tmp_path)
+    at = _app("views/checkins.py")
+    assert not at.exception
+    assert any("New SKUs: RSA-20000 to RSA-20009" in c.value for c in at.caption)
+
+
+def test_checkins_started_run_shows_sku_range(data_conn, tmp_path):
+    run_id = _checkin_run(data_conn, tmp_path)
+    set_run_status(data_conn, run_id, "running")
+    at = _app("views/checkins.py")
+    assert not at.exception
+    assert any("New SKUs: RSA-20000 to RSA-20009" in c.value for c in at.caption)
+
+
+def test_checkins_old_run_without_skus_still_shows(data_conn, tmp_path):
+    import json
+    run_id = _checkin_run(data_conn, tmp_path)
+    notes = jobs_module.run_notes(data_conn, run_id)
+    del notes["skus"]                       # runs made before SKUs have no "skus" note
+    data_conn.execute("UPDATE runs SET notes = ? WHERE id = ?", (json.dumps(notes), run_id))
+    at = _app("views/checkins.py")
+    assert not at.exception
+    assert not any("New SKU" in c.value for c in at.caption)
+
+
+def test_settings_next_sku(data_conn):
+    at = _app("views/settings.py")
+    assert at.number_input(key="next_sku").value == 20000
+    at.number_input(key="next_sku").set_value(20500).run()
+    at.button(key="save-settings").click().run()
+    assert db.get_setting(data_conn, "next_sku") == 20500
+    assert isinstance(db.get_setting(data_conn, "next_sku"), int)
+
+
+def test_settings_save_keeps_counter_moved_meanwhile(data_conn):
+    at = _app("views/settings.py")
+    db.set_setting(data_conn, "next_sku", 21000)     # moved on another tab, or by an upload
+    at.number_input(key="refresh_days").set_value(31).run()
+    at.button(key="save-settings").click().run()
+    assert not at.exception
+    assert db.get_setting(data_conn, "refresh_days") == 31
+    assert db.get_setting(data_conn, "next_sku") == 21000     # not put back to the 20000 this page showed
+
+
+def test_settings_edit_left_unsaved_is_forgotten(data_conn):
+    # the field was edited on an earlier visit, then the owner left without saving
+    at = AppTest.from_file(str(APP_DIR / "views/settings.py"), default_timeout=30)
+    at.session_state["next_sku_edited"] = True
+    at.run()
+    db.set_setting(data_conn, "next_sku", 21000)     # an upload moved it meanwhile
+    at.number_input(key="refresh_days").set_value(31).run()
+    at.button(key="save-settings").click().run()
+    assert db.get_setting(data_conn, "next_sku") == 21000
+
+
+def test_checkins_sku_range_with_skipped_numbers_says_so(data_conn, tmp_path):
+    from checkin_fixture import ROWS
+    keenan = {**ROWS["jerseys"][1], "sku": "rsa-20001"}
+    _checkin_run(data_conn, tmp_path, {"jerseys": [keenan]})
+    at = _app("views/checkins.py")
+    assert any(c.value == "New SKUs: RSA-20000 to RSA-20010 (10; numbers already used were skipped)"
+               for c in at.caption)

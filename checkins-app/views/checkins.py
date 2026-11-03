@@ -3,6 +3,7 @@ import streamlit as st
 
 from rsa_checkins import jobs, output
 from rsa_checkins.checkin_sheet import CheckinFormatError
+from rsa_checkins.skus import PREFIX
 from rsa_checkins.ui import RunPage, get_conn, run_picker, run_status, saved_upload
 
 conn = get_conn()
@@ -29,15 +30,29 @@ def _notes_tables(notes: dict) -> None:
         st.caption("Tabs not read: " + ", ".join(notes["ignored_tabs"]))
 
 
+def _sku_caption(notes: dict) -> None:
+    skus = notes.get("skus")      # runs made before SKUs have none
+    if not skus or not skus["count"]:
+        return
+    if skus["count"] == 1:
+        st.caption(f"New SKU: {skus['first']}")
+        return
+    first, last = (int(skus[k].removeprefix(PREFIX)) for k in ("first", "last"))
+    gap = f" ({skus['count']}; numbers already used were skipped)" if last - first + 1 != skus["count"] else ""
+    st.caption(f"New SKUs: {skus['first']} to {skus['last']}{gap}")
+
+
 def _preview_details(conn, run_id, p) -> None:
     notes = jobs.run_notes(conn, run_id)
     st.caption("From the tabs: " + ", ".join(f"{tab} {n}" for tab, n in notes["tabs"].items())
                if notes["tabs"] else "No products found on the tabs.")
+    _sku_caption(notes)
     _notes_tables(notes)
 
 
 def _started_details(conn, run_id) -> None:
     notes = jobs.run_notes(conn, run_id)
+    _sku_caption(notes)
     if notes["problems"] or notes["warnings"] or notes["ignored_tabs"] or notes.get("unconfirmed_types"):
         with st.expander("Rows left out, warnings and unconfirmed types"):
             _notes_tables(notes)

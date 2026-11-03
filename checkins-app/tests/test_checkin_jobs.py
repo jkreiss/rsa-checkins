@@ -6,7 +6,7 @@ import pytest
 from checkin_fixture import make_workbook
 from fakes import FIX, text_response
 
-from rsa_checkins import players, rules
+from rsa_checkins import db, output, players, rules
 from rsa_checkins.checkin_sheet import CheckinFormatError
 from rsa_checkins.claude_api import Fact, Research
 from rsa_checkins.descriptions import auth_sentence
@@ -14,6 +14,9 @@ from rsa_checkins.jobs import create_checkin_run, create_run, list_runs, run_not
 from rsa_checkins.worker import process_one
 
 KEENAN = "keenan-allen-autographed-indianapolis-colts-authentic-nfl-white-mitchell-ness-jersey-jsa"
+KEENAN_ROW = {"sport": "Football", "league": "NFL", "product": "Jersey", "type": "Authentic",
+              "model": "Mitchell & Ness", "inv": 1, "first-name": "Keenan", "last-name": "Allen",
+              "team": "Indianapolis", "mascot": "Colts", "color": "White", "cert": "JSA"}
 
 
 def _run(conn, tmp_path, extra=None):
@@ -52,10 +55,7 @@ def test_each_product_links_its_player(conn, tmp_path):
 
 
 def test_duplicate_titles_get_numbered_handles(conn, tmp_path):
-    keenan = {"sport": "Football", "league": "NFL", "product": "Jersey", "type": "Authentic",
-              "model": "Mitchell & Ness", "inv": 1, "first-name": "Keenan", "last-name": "Allen",
-              "team": "Indianapolis", "mascot": "Colts", "color": "White", "cert": "JSA"}
-    run_id = _run(conn, tmp_path, {"jerseys": [keenan, keenan]})
+    run_id = _run(conn, tmp_path, {"jerseys": [KEENAN_ROW, KEENAN_ROW]})
     handles = [p["handle"] for p in _products(conn, run_id)]
     assert handles.count(KEENAN) == 1
     assert f"{KEENAN}-2" in handles and f"{KEENAN}-3" in handles
@@ -238,3 +238,95 @@ def test_worker_logs_picked_types(conn, tmp_path, fake_client_factory):
     _prepare_pending_runs(conn, fake_client_factory(
         [text_response({"results": [{"id": ruth_id, "type": "Autographed Baseball Souvenir Helmets"}]})]), "m")
     assert recent_events(conn)[0]["message"] == f"Picked 1 product type for run {run_id}"
+
+
+# ---- SKUs: RSA- numbers from 20000, handed out at upload ----
+
+from checkin_fixture import make_new_workbook  # noqa: E402
+
+
+def _skus(conn, run_id):
+    return [json.loads(p["first_row"])["Variant SKU"] for p in _products(conn, run_id)]
+
+
+def test_new_products_get_skus_in_sheet_order(conn, tmp_path):
+    run_id = _run(conn, tmp_path)
+    assert _skus(conn, run_id) == [f"RSA-{n}" for n in range(20000, 20010)]
+    assert run_notes(conn, run_id)["skus"] == {"count": 10, "first": "RSA-20000", "last": "RSA-20009"}
+    assert db.get_setting(conn, "next_sku") == 20010
+
+
+def test_second_upload_continues(conn, tmp_path):
+    _run(conn, tmp_path)
+    run_id = _run(conn, tmp_path)
+    assert _skus(conn, run_id)[0] == "RSA-20010"
+
+
+def test_sheet_sku_is_kept_and_skipped(conn, tmp_path):
+    row = {**KEENAN_ROW, "sku": "rsa-20001"}
+    run_id = _run(conn, tmp_path, {"jerseys": [row]})
+    skus = _skus(conn, run_id)
+    assert "rsa-20001" in skus and "RSA-20001" not in skus
+    assert len({s.upper() for s in skus}) == len(skus)
+    assert run_notes(conn, run_id)["skus"]["count"] == 10      # the typed one isn't counted as handed out
+
+
+def test_left_out_rows_get_no_sku(conn, tmp_path):
+    no_cert = {**KEENAN_ROW, "cert": None}
+    run_id = _run(conn, tmp_path, {"jerseys": [no_cert]})
+    assert run_notes(conn, run_id)["skus"]["count"] == 10
+    assert db.get_setting(conn, "next_sku") == 20010
+
+
+def test_lowered_counter_never_repeats(conn, tmp_path):
+    _run(conn, tmp_path)
+    db.set_setting(conn, "next_sku", 20000)
+    run_id = _run(conn, tmp_path)
+    assert _skus(conn, run_id)[0] == "RSA-20010"
+
+
+def test_download_keeps_skus(conn, tmp_path):
+    run_id = _run(conn, tmp_path)
+    conn.execute("UPDATE products SET state = 'done' WHERE run_id = ?", (run_id,))
+    first, second = output.build_checkin_csv(conn, run_id), output.build_checkin_csv(conn, run_id)
+    assert first == second and b"RSA-20000" in first
+
+
+def test_export_runs_get_no_skus(conn):
+    # Part 1 unchanged: creating an export run doesn't move the counter
+    create_run(conn, FIX, "x.csv", include_drafts=True)
+    assert db.get_setting(conn, "next_sku") == 20000
+
+
+def test_skus_in_export_runs_are_skipped(conn, tmp_path):
+    # a store SKU seen in an uploaded export counts as used
+    run_id = create_run(conn, FIX, "x.csv", include_drafts=True)
+    pid = conn.execute("SELECT id, first_row FROM products WHERE run_id = ? LIMIT 1", (run_id,)).fetchone()
+    conn.execute("UPDATE products SET first_row = ? WHERE id = ?",
+                 (json.dumps({**json.loads(pid["first_row"]), "Variant SKU": " rsa-20000 "}), pid["id"]))
+    assert _skus(conn, _run(conn, tmp_path))[0] == "RSA-20001"
+
+
+def test_skus_kept_when_the_ai_picks_types(conn, tmp_path, fake_client_factory):
+    run_id = _run(conn, tmp_path, {"fs-helm": [RUTH]})
+    before = _skus(conn, run_id)
+    ruth_id = next(p["id"] for p in _products(conn, run_id) if "ruth" in p["handle"])
+    _prepare_pending_runs(conn, fake_client_factory(
+        [text_response({"results": [{"id": ruth_id, "type": "Autographed Baseball Souvenir Helmets"}]})]), "m")
+    assert conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()["status"] == "ready"
+    assert _skus(conn, run_id) == before == [f"RSA-{n}" for n in range(20000, 20011)]
+    assert run_notes(conn, run_id)["skus"]["count"] == 11
+
+
+def test_newer_layout_gets_skus(conn, tmp_path):
+    run_id = create_checkin_run(conn, make_new_workbook(tmp_path / "n.xlsx"), "n.xlsx")
+    skus = _skus(conn, run_id)
+    assert skus and skus == [f"RSA-{n}" for n in range(20000, 20000 + len(skus))]
+
+
+def test_sku_typed_on_a_left_out_row_is_not_handed_out(conn, tmp_path):
+    # fixed and uploaded again later, that row keeps its typed SKU, so the app mustn't use it now
+    no_cert = {**KEENAN_ROW, "cert": None, "sku": "RSA-20000"}
+    run_id = _run(conn, tmp_path, {"jerseys": [no_cert]})
+    assert run_notes(conn, run_id)["problems"][0]["name"] == "Keenan Allen"
+    assert _skus(conn, run_id)[0] == "RSA-20001"
