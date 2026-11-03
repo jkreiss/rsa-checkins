@@ -27,8 +27,8 @@ UNSIGNED_SENTENCES = [
 SIGNED_OPENINGS = [
     "This [person] autographed [collectible term] is a [item description], hand-signed by [short descriptor].",
     "Hand-signed by [short descriptor] [person], this autographed [collectible term] is a [item description].",
-    "This [item description] is a [person] autographed [collectible term], personally signed by [short descriptor].",
-    "Personally signed by [person], [short descriptor], this [item description] is an autographed [collectible term].",
+    "This autographed [collectible term] from [person], [short descriptor], is a hand-signed [item description].",
+    "[person], [short descriptor], personally signed this autographed [collectible term], a [item description].",
 ]
 
 # How authenticator names from titles are written.

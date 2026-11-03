@@ -52,7 +52,8 @@ def read_export(path: Path | str) -> tuple[list[str], list[ExportProduct]]:
     return header, list(products.values())
 
 
-def needs_description(p: ExportProduct, include_drafts: bool) -> bool:
+def needs_description(p: ExportProduct, include_drafts: bool, remake: bool = False) -> bool:
+    """remake: write it even when it already has a new-style description."""
     if p.status == "active" or (p.status == "draft" and include_drafts):
-        return NEW_STYLE_MARKER not in p.body_html
+        return remake or NEW_STYLE_MARKER not in p.body_html
     return False

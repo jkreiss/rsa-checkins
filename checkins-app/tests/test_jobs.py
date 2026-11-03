@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from fakes import FIX, NOW, prepared_run
+from fakes import FIX, NOW, parse_responder, prepared_run
 
 from rsa_checkins.claude_api import ClaudeNoResult, Fact, Research
 from rsa_checkins.jobs import (MAX_ATTEMPTS, WRITE_GROUP_SIZE, ResearchWork, WriteWork, claim_next, complete_product,
@@ -381,3 +381,27 @@ def test_preview_known_player_on_reused_product_is_not_looked_up(conn, fake_clie
     p = preview(conn, run2, 90, NOW)
     assert p.subjects_to_research == 0
     assert p.subjects_fresh == p.subjects
+
+
+# ---------- "Remake previously made descriptions" (owner, 2026-11-03) ----------
+
+def test_remake_writes_every_description_again(conn, fake_client_factory):
+    run1 = prepared_run(conn, fake_client_factory)
+    pid = conn.execute("SELECT id FROM products WHERE run_id=? AND handle LIKE 'tee-higgins%'", (run1,)).fetchone()["id"]
+    complete_product(conn, pid, "<p>old</p><p>note</p>", "seo")
+    run2 = create_run(conn, FIX, "again.csv", include_drafts=True, remake=True)
+    row = conn.execute("SELECT state, reused, description_html FROM products WHERE run_id=? AND handle LIKE 'tee-higgins%'",
+                       (run2,)).fetchone()
+    assert (row["state"], row["reused"], row["description_html"]) == ("pending", 0, None)   # not copied back
+    p = preview(conn, run2, 90, NOW)
+    assert (p.products, p.reused, p.skipped_new_style) == (11, 0, 0)   # the new-style one is redone too
+
+
+def test_remake_keeps_the_player_research(conn, fake_client_factory):
+    prepared_run(conn, fake_client_factory)
+    _research_all(conn)                                    # run 1's 14 players are looked up
+    run2 = create_run(conn, FIX, "again.csv", include_drafts=True, remake=True)
+    prepare_run(conn, fake_client_factory(responder=parse_responder), "m", run2)
+    p = preview(conn, run2, 90, NOW)
+    # all 14 are reused; the one new player belongs to the product run 1 skipped as already new-style
+    assert (p.subjects, p.subjects_fresh, p.subjects_to_research) == (15, 14, 1)

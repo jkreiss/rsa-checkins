@@ -23,11 +23,14 @@ EXAMPLE_TITLES = 5
 
 # ---------- creating and preparing runs ----------
 
-def create_run(conn: sqlite3.Connection, upload_path: Path, filename: str, include_drafts: bool) -> int:
+def create_run(conn: sqlite3.Connection, upload_path: Path, filename: str, include_drafts: bool,
+               remake: bool = False) -> int:
+    """remake: write every description again, even ones already made (new-style, or finished in an earlier
+    run). Player research is still reused while it's fresh, so only the writing is paid for."""
     header, products = read_export(upload_path)
-    skipped = sum(1 for p in products
-                  if p.status in ("active", "draft") and (include_drafts or p.status == "active")
-                  and NEW_STYLE_MARKER in p.body_html)
+    skipped = 0 if remake else sum(1 for p in products
+                                   if p.status in ("active", "draft") and (include_drafts or p.status == "active")
+                                   and NEW_STYLE_MARKER in p.body_html)
     now = now_iso()
     with transaction(conn):
         run_id = conn.execute(
@@ -36,14 +39,15 @@ def create_run(conn: sqlite3.Connection, upload_path: Path, filename: str, inclu
             (now, filename, str(upload_path), json.dumps(header), int(include_drafts), skipped),
         ).lastrowid
         for p in products:
-            if not needs_description(p, include_drafts):
+            if not needs_description(p, include_drafts, remake):
                 continue
             pid = conn.execute(
                 "INSERT INTO products (run_id, handle, title, product_type, tags, shop_status, first_row, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (run_id, p.handle, p.title, p.product_type, p.tags, p.status, json.dumps(p.first_row), now),
             ).lastrowid
-            _reuse_previous(conn, pid, run_id, p)
+            if not remake:
+                _reuse_previous(conn, pid, run_id, p)
     return run_id
 
 

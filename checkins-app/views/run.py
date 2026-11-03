@@ -28,12 +28,15 @@ PAGE = RunPage(
 with st.form("upload", clear_on_submit=True):
     uploaded = st.file_uploader("Shopify product export", type=["csv"])
     include_drafts = st.checkbox("Include drafts", value=bool(db.get_setting(conn, "include_drafts")))
+    remake = st.checkbox("Remake previously made descriptions", value=False,
+                         help="Writes every description again, including ones already made. Player research is "
+                              "reused, so you only pay for the writing.")
     submitted = st.form_submit_button("Update products", key="create-run")
 
 if submitted and uploaded is not None:
     with saved_upload(uploaded, "export.csv") as (path, name):
         try:
-            st.session_state[PAGE.state_key] = jobs.create_run(conn, path, name, include_drafts)
+            st.session_state[PAGE.state_key] = jobs.create_run(conn, path, name, include_drafts, remake=remake)
         except ExportFormatError as e:
             st.error(str(e))
 elif submitted:

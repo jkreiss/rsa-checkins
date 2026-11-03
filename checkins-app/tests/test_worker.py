@@ -235,3 +235,10 @@ def test_openings_keep_the_owner_rules():
     for o in rules.SIGNED_OPENINGS:
         assert "[person]" in o and "[item description]" in o and "[collectible term]" in o
     assert "opening" in rules.WRITE_PROMPT
+
+
+def test_openings_land_on_the_item_not_the_collectible_word():
+    # owner, 2026-11-03: "...this Dallas navy football jersey is an autographed collectible" sounds off;
+    # the broad collectible word comes first and the sentence lands on the actual item
+    for o in rules.SIGNED_OPENINGS:
+        assert o.index("[collectible term]") < o.index("[item description]"), o

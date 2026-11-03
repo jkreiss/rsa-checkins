@@ -5,6 +5,7 @@ from fakes import FIX
 from streamlit.testing.v1 import AppTest
 
 from rsa_checkins import config, db
+from rsa_checkins import jobs as jobs_module
 from rsa_checkins.claude_api import Fact, Research
 from rsa_checkins.jobs import complete_product, create_run, set_run_status
 from rsa_checkins.players import get_or_create_subject, save_research
@@ -368,3 +369,16 @@ def test_checkins_preview_shows_unconfirmed_types(data_conn, tmp_path):
     assert any("the AI picked one" in w.value for w in at.warning)
     tables = [df.value.to_string() for df in at.dataframe]
     assert any("Babe Ruth" in t and "suspected Autographed Baseball Souvenir Helmets" in t for t in tables)
+
+
+def test_export_upload_can_remake_descriptions(data_conn, monkeypatch):
+    seen = {}
+    real = jobs_module.create_run
+    monkeypatch.setattr(jobs_module, "create_run", lambda *a, **kw: seen.update(kw) or real(*a, **kw))
+    at = _app("views/run.py")
+    box = next(c for c in at.checkbox if c.label == "Remake previously made descriptions")
+    assert box.value is False                       # off unless ticked for this upload
+    box.check()
+    at.file_uploader[0].set_value(("export.csv", FIX.read_bytes(), "text/csv"))
+    at.button(key="create-run").click().run()
+    assert not at.exception and seen.get("remake") is True
