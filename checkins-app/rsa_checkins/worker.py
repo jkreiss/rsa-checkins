@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 
-from . import config, db, jobs, players, rules
+from . import config, costs, db, jobs, players, rules
 from .claude_api import WORK_ERRORS, WriteItem, make_client, research_subject, write_descriptions
 from .descriptions import auth_sentence, authenticator, build_html, seo_title
 
@@ -27,7 +27,9 @@ def _prepare_pending_runs(conn: sqlite3.Connection, client, model: str) -> bool:
         if run is None:
             return False
         log.info("preparing run %s", run["id"])
-        jobs.log_event(conn, jobs.prepare_run(conn, client, model, run["id"]))
+        with costs.tracking(conn, run["id"], "prepare"):
+            message = jobs.prepare_run(conn, client, model, run["id"])
+        jobs.log_event(conn, message)
         return True
     finally:
         _prepare_lock.release()
@@ -36,7 +38,8 @@ def _prepare_pending_runs(conn: sqlite3.Connection, client, model: str) -> bool:
 def _research(conn, client, model: str, work: jobs.ResearchWork, worker_id: str) -> None:
     log.info("researching %s", work.name)
     try:
-        r = research_subject(client, model, work.name, work.kind, work.example_titles)
+        with costs.tracking(conn, work.run_id, "research"):
+            r = research_subject(client, model, work.name, work.kind, work.example_titles)
     except WORK_ERRORS as e:
         log.warning("research failed for %s: %s", work.name, e)
         jobs.fail_research(conn, work.subject_id, str(e), worker_id)
@@ -67,8 +70,9 @@ def _write(conn, client, model: str, work: jobs.WriteWork, worker_id: str) -> No
                        team=p["team"], opening=_opening(p)) for p in products]
     log.info("writing %d product(s): %s", len(items), items[0].title)
     try:
-        written = write_descriptions(client, model, items, [players.subject_facts(conn, s) for s in subject_ids],
-                                     players.previous_notes(conn, subject_ids))
+        with costs.tracking(conn, products[0]["run_id"], "write"):   # a write group is always from one run
+            written = write_descriptions(client, model, items, [players.subject_facts(conn, s) for s in subject_ids],
+                                         players.previous_notes(conn, subject_ids))
     except WORK_ERRORS as e:
         log.warning("write failed for %d product(s): %s", len(products), e)
         jobs.fail_products(conn, work.product_ids, str(e), worker_id)

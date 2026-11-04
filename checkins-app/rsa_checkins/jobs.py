@@ -269,6 +269,7 @@ class ResearchWork:
     name: str
     kind: str
     example_titles: list[str]
+    run_id: int | None = None     # the run waiting on this look-up (its cost is counted there)
 
 
 @dataclass
@@ -296,10 +297,11 @@ def claim_next(conn: sqlite3.Connection, worker_id: str, refresh_days: int,
             if players.is_fresh(s, refresh_days, now, retired_days):
                 continue
             conn.execute("UPDATE subjects SET claimed_by = ?, claimed_at = ? WHERE id = ?", (worker_id, stamp, s["id"]))
-            titles = [r["title"] for r in conn.execute(
-                f"SELECT p.title {_OPEN_PRODUCTS} AND p.id IN (SELECT product_id FROM product_subjects WHERE subject_id = ?) "
-                "ORDER BY p.id LIMIT ?", (s["id"], EXAMPLE_TITLES))]
-            return ResearchWork(s["id"], s["name"], s["kind"], titles)
+            waiting = conn.execute(
+                f"SELECT p.title, p.run_id {_OPEN_PRODUCTS} AND p.id IN (SELECT product_id FROM product_subjects "
+                "WHERE subject_id = ?) ORDER BY p.id LIMIT ?", (s["id"], EXAMPLE_TITLES)).fetchall()
+            return ResearchWork(s["id"], s["name"], s["kind"], [r["title"] for r in waiting],
+                                waiting[0]["run_id"] if waiting else None)
 
         # 2. write a group of products whose subjects are all fresh
         products = conn.execute(

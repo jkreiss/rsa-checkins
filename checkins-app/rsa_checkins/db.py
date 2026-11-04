@@ -66,6 +66,19 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, message TEXT NOT NULL);
 
+-- One row per Claude call: its tokens, web searches and estimated cost (costs.py), against the run it was for.
+CREATE TABLE IF NOT EXISTS api_usage (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+  step TEXT NOT NULL CHECK (step IN ('prepare','research','write')),
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL, web_searches INTEGER NOT NULL,
+  cost REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS api_usage_run ON api_usage (run_id);
+
 CREATE TABLE IF NOT EXISTS product_subjects (
   product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   subject_id INTEGER NOT NULL REFERENCES subjects(id),

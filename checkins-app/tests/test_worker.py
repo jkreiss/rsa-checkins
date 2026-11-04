@@ -242,3 +242,32 @@ def test_openings_land_on_the_item_not_the_collectible_word():
     # the broad collectible word comes first and the sentence lands on the actual item
     for o in rules.SIGNED_OPENINGS:
         assert o.index("[collectible term]") < o.index("[item description]"), o
+
+
+def test_worker_saves_what_each_call_cost_against_the_run(conn, fake_client_factory):
+    from types import SimpleNamespace
+    from rsa_checkins import costs
+
+    inner = responder()
+
+    def priced(kw):
+        r = inner(kw)
+        searching = kw["system"] == rules.RESEARCH_PROMPT
+        r.model = "claude-sonnet-5-5"
+        r.usage = SimpleNamespace(input_tokens=1000, output_tokens=100, cache_read_input_tokens=0,
+                                  cache_creation_input_tokens=0, iterations=None,
+                                  server_tool_use=SimpleNamespace(web_search_requests=2) if searching else None)
+        return r
+
+    client = fake_client_factory(responder=priced)
+    run_id = _started_run(conn, client)
+    while process_one(conn, client, "w1", NOW):
+        pass
+    steps = conn.execute("SELECT step, COUNT(*) AS n, MIN(run_id) AS lo, MAX(run_id) AS hi FROM api_usage "
+                         "GROUP BY step").fetchall()
+    assert {s["step"]: s["n"] for s in steps} == {
+        "prepare": 1, "research": 14, "write": sum(c["system"] == rules.WRITE_PROMPT for c in client.calls)}
+    assert all(s["lo"] == s["hi"] == run_id for s in steps)
+    rc = costs.run_cost(conn, run_id)
+    assert rc.calls == len(client.calls) and rc.web_searches == 28
+    assert rc.total > 0 and rc.products_written == 10

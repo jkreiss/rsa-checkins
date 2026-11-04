@@ -1,8 +1,10 @@
 """Every call to Claude goes through this module."""
 import json
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from typing import Literal
+from typing import Callable, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import anthropic
@@ -47,9 +49,29 @@ def make_client(api_key: str | None = None) -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=api_key, max_retries=2, timeout=300)
 
 
+# Hears about every reply (refused or cut-off ones too: they still cost). Set per thread by the worker.
+_listener: ContextVar[Callable | None] = ContextVar("usage_listener", default=None)
+
+
+@contextmanager
+def usage_listener(fn: Callable):
+    """fn(response, requested_model) is called after each Claude reply made inside this block."""
+    token = _listener.set(fn)
+    try:
+        yield
+    finally:
+        _listener.reset(token)
+
+
 def call(client, **kwargs):
     response = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
     _log_usage(kwargs.get("model"), getattr(response, "usage", None))
+    listener = _listener.get()
+    if listener is not None:
+        try:
+            listener(response, kwargs.get("model"))
+        except Exception:
+            log.exception("couldn't record what a Claude call cost")   # never lose the reply over this
     if response.stop_reason == "refusal":
         details = getattr(response, "stop_details", None)
         category = getattr(details, "category", None) if details else None
