@@ -26,3 +26,11 @@ def test_init_db_adds_new_columns_to_an_older_file(tmp_path):
               "norm_name TEXT NOT NULL, researched_at TEXT)")
     db.init_db(c)
     assert "facts_edited_at" in {r["name"] for r in c.execute("PRAGMA table_info(subjects)")}
+
+
+def test_init_db_adds_flags_to_older_products_table(tmp_path):
+    from rsa_checkins import db
+    c = db.connect(tmp_path / "old.sqlite3")
+    c.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, run_id INTEGER, handle TEXT)")
+    db.init_db(c)
+    assert "flags" in {r["name"] for r in c.execute("PRAGMA table_info(products)")}

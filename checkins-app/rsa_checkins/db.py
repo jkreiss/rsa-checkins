@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS products (
   team TEXT NOT NULL DEFAULT '', league TEXT NOT NULL DEFAULT '',
   seo_title TEXT,
   auth TEXT,
+  flags TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','failed')),
   reused INTEGER NOT NULL DEFAULT 0,
   description_html TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +104,7 @@ MIGRATIONS = [
     ("subjects", "facts_edited_at", "TEXT"),
     ("runs", "notes", "TEXT NOT NULL DEFAULT '{}'"),    # check-in runs: rows left out, warnings, rows per tab
     ("products", "auth", "TEXT"),                       # check-in products: the cert, from the sheet
+    ("products", "flags", "TEXT NOT NULL DEFAULT '[]'"),  # description checks that failed (checks.py)
 ]
 
 

@@ -152,10 +152,11 @@ def _reuse_previous(conn, product_id: int, run_id: int, product) -> None:
     if edited_since:
         return   # a fact was corrected by hand after this was written: write it again
     conn.execute(
-        "UPDATE products SET state = 'done', reused = 1, description_html = ?, seo_title = ?, "
+        "UPDATE products SET state = 'done', reused = 1, description_html = ?, seo_title = ?, flags = ?, "
         "kind = ?, team = ?, league = ? WHERE id = ?",
         # team/league are worked out again by the current rules: cheap, and rule changes then reach reused products
-        (prev["description_html"], prev["seo_title"], prev["kind"], *match_team(product.tags, title, product.product_type),
+        (prev["description_html"], prev["seo_title"], prev["flags"], prev["kind"],
+         *match_team(product.tags, title, product.product_type),
          product_id),
     )
     conn.execute(
@@ -375,13 +376,14 @@ def fail_research(conn: sqlite3.Connection, subject_id: int, error: str, worker_
 
 
 def complete_product(conn: sqlite3.Connection, product_id: int, html: str, seo_title: str,
-                     worker_id: str | None = None) -> bool:
+                     worker_id: str | None = None, flags: list[str] = ()) -> bool:
+    """flags: the description checks it failed (checks.check_description)."""
     guard, args = _owner_guard(worker_id)
     with transaction(conn):
         cur = conn.execute(
-            "UPDATE products SET state = 'done', description_html = ?, seo_title = ?, error = NULL, "
+            "UPDATE products SET state = 'done', description_html = ?, seo_title = ?, flags = ?, error = NULL, "
             f"claimed_by = NULL, claimed_at = NULL, updated_at = ? WHERE id = ? AND state = 'pending'{guard}",
-            [html, seo_title, now_iso(), product_id, *args])
+            [html, seo_title, json.dumps(list(flags)), now_iso(), product_id, *args])
         if cur.rowcount == 0:
             return False
         run_id = conn.execute("SELECT run_id FROM products WHERE id = ?", (product_id,)).fetchone()["run_id"]
@@ -467,6 +469,12 @@ def progress(conn: sqlite3.Connection, run_id: int) -> Progress:
 
 def failed_products(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM products WHERE run_id = ? AND state = 'failed' ORDER BY id", (run_id,)).fetchall()
+
+
+def flagged_products(conn: sqlite3.Connection, run_id: int) -> list[sqlite3.Row]:
+    """Written products that failed a description check."""
+    return conn.execute("SELECT * FROM products WHERE run_id = ? AND state = 'done' AND flags != '[]' ORDER BY id",
+                        (run_id,)).fetchall()
 
 
 def list_runs(conn: sqlite3.Connection, input_kind: str | None = None) -> list[sqlite3.Row]:

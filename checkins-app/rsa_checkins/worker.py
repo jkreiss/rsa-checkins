@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 
-from . import config, costs, db, jobs, players, rules
+from . import checks, config, costs, db, jobs, players, rules
 from .claude_api import WORK_ERRORS, WriteItem, make_client, research_subject, write_descriptions
 from .descriptions import auth_sentence, authenticator, build_html, seo_title
 
@@ -65,36 +65,41 @@ def _write(conn, client, model: str, work: jobs.WriteWork, worker_id: str) -> No
             if row["subject_id"] not in subject_ids:
                 subject_ids.append(row["subject_id"])
     # A product with `auth` set came from a check-in sheet: the cert and SEO title are already known.
+    facts = {s: players.subject_facts(conn, s) for s in subject_ids}
     items = [WriteItem(handle=p["handle"], title=p["title"], product_type=p["product_type"], tags=p["tags"],
                        kind=p["kind"], authenticator=p["auth"] if p["auth"] is not None else authenticator(p["title"]),
                        team=p["team"], opening=_opening(p)) for p in products]
     log.info("writing %d product(s): %s", len(items), items[0].title)
     try:
         with costs.tracking(conn, products[0]["run_id"], "write"):   # a write group is always from one run
-            written = write_descriptions(client, model, items, [players.subject_facts(conn, s) for s in subject_ids],
-                                         players.previous_notes(conn, subject_ids))
+            previous = players.previous_notes(conn, subject_ids)
+            written = write_descriptions(client, model, items, list(facts.values()), previous)
     except WORK_ERRORS as e:
         log.warning("write failed for %d product(s): %s", len(products), e)
         jobs.fail_products(conn, work.product_ids, str(e), worker_id)
         jobs.log_event(conn, f"Couldn't write {len(products)} description(s): {e}")
         return
     missing, written_titles = [], []
-    for p in products:
+    for p, item in zip(products, items):
         parts = written.get(p["handle"])
         if parts is None:
             missing.append(p["id"])
             continue
         auth = auth_sentence(p["title"], p["kind"], rotation=p["id"], auth=p["auth"])
-        names = [r["name"] for r in conn.execute(
-            "SELECT s.name FROM product_subjects ps JOIN subjects s ON s.id = ps.subject_id "
-            "WHERE ps.product_id = ? ORDER BY ps.position", (p["id"],))]
+        linked = conn.execute(
+            "SELECT s.id, s.name, s.kind FROM product_subjects ps JOIN subjects s ON s.id = ps.subject_id "
+            "WHERE ps.product_id = ? ORDER BY ps.position", (p["id"],)).fetchall()
+        names = [r["name"] for r in linked]
         # SEO title by rule; Claude's only when the rule can't build one (unknown item, too long)
         if p["auth"] is not None:
             seo = p["seo_title"]
         else:
             seo = seo_title(p["title"], p["kind"], p["product_type"], names, p["team"]) or parts.seo_title
+        other_notes = previous + [o.note for h, o in written.items() if h != p["handle"]]
+        flags = checks.check_description(item, parts, seo, [r["name"] for r in linked if r["kind"] == "person"],
+                                         [facts[r["id"]] for r in linked if r["id"] in facts], other_notes)
         if jobs.complete_product(conn, p["id"], build_html(parts.sentence1, auth, parts.call_to_action, parts.note),
-                                 seo, worker_id):
+                                 seo, worker_id, flags):
             written_titles.append(p["title"])
     jobs.fail_products(conn, missing, "No description returned", worker_id)
     if written_titles:

@@ -271,3 +271,14 @@ def test_worker_saves_what_each_call_cost_against_the_run(conn, fake_client_fact
     rc = costs.run_cost(conn, run_id)
     assert rc.calls == len(client.calls) and rc.web_searches == 28
     assert rc.total > 0 and rc.products_written == 10
+
+
+def test_worker_saves_description_checks(conn, fake_client_factory):
+    client = fake_client_factory(responder=responder())
+    run_id = _started_run(conn, client)
+    while process_one(conn, client, "w1", NOW):
+        pass
+    flags = json.loads(conn.execute("SELECT flags FROM products WHERE run_id=? AND handle LIKE 'jim-kelly%'",
+                                    (run_id,)).fetchone()[0])
+    assert "note is 1 sentence (should be 2 to 3)" in flags
+    assert "unsigned item is called signed or autographed" in flags   # the fake reply says "Signed item"

@@ -449,3 +449,28 @@ def test_checkins_sku_range_with_skipped_numbers_says_so(data_conn, tmp_path):
     at = _app("views/checkins.py")
     assert any(c.value == "New SKUs: RSA-20000 to RSA-20010 (10; numbers already used were skipped)"
                for c in at.caption)
+
+
+@pytest.mark.parametrize("page", ["views/run.py", "views/checkins.py"])
+def test_flagged_descriptions_listed_on_both_pages(data_conn, tmp_path, page):
+    if page == "views/run.py":
+        run_id = create_run(data_conn, FIX, "export_small.csv", include_drafts=True)
+    else:
+        run_id = _checkin_run(data_conn, tmp_path)
+    pid = data_conn.execute("SELECT id FROM products WHERE run_id=? LIMIT 1", (run_id,)).fetchone()["id"]
+    complete_product(data_conn, pid, "<p>a</p><p>b</p>", "seo", flags=["no call to action", "SEO title is 80 characters (max 70)"])
+    data_conn.execute("UPDATE runs SET status='done' WHERE id=?", (run_id,))
+    at = _app(page)
+    assert not at.exception
+    assert any("Check these descriptions (1)" in s.value for s in at.subheader)
+    tables = [df.value.to_string() for df in at.dataframe]
+    assert any("no call to action" in t and "SEO title is 80" in t for t in tables)
+
+
+def test_no_check_table_when_nothing_flagged(data_conn):
+    run_id = create_run(data_conn, FIX, "export_small.csv", include_drafts=True)
+    pid = data_conn.execute("SELECT id FROM products WHERE run_id=? LIMIT 1", (run_id,)).fetchone()["id"]
+    complete_product(data_conn, pid, "<p>a</p><p>b</p>", "seo")
+    data_conn.execute("UPDATE runs SET status='done' WHERE id=?", (run_id,))
+    at = _app("views/run.py")
+    assert not any("Check these descriptions" in s.value for s in at.subheader)

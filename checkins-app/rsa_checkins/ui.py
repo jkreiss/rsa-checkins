@@ -1,4 +1,5 @@
 """Small helpers shared by the Streamlit pages."""
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -81,6 +82,18 @@ def activity_section(conn: sqlite3.Connection, run_id: int, status: str) -> None
         if st.button("Retry failed", key=f"retry-{run_id}"):
             jobs.retry_failed(conn, run_id)
             st.rerun(scope="fragment")
+
+
+def checks_section(conn: sqlite3.Connection, run_id: int) -> None:
+    """Written descriptions that broke a writing rule (checks.py): still in the CSV, but worth a look first."""
+    flagged = jobs.flagged_products(conn, run_id)
+    if not flagged:
+        return
+    st.subheader(f"Check these descriptions ({len(flagged)})")
+    st.warning("The AI broke a writing rule on these. They're still in the import CSV; look them over in Shopify "
+               "after importing, or fix them before.")
+    st.dataframe([{"Title": f["title"], "Check": "; ".join(json.loads(f["flags"]))} for f in flagged],
+                 hide_index=True)
 
 
 # ---------- one layout for both run pages (Checkins and Shopify Product Export) ----------
@@ -168,6 +181,7 @@ def run_status(run_id: int, page: RunPage) -> None:
             page.started_details(conn, run_id)
 
     activity_section(conn, run_id, status)
+    checks_section(conn, run_id)
 
     if status == "done" and pr.done > 0:   # only once the whole run is finished
         st.subheader("Downloads")

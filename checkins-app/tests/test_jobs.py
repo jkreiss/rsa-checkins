@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 
 from fakes import FIX, NOW, parse_responder, prepared_run
@@ -405,3 +406,12 @@ def test_remake_keeps_the_player_research(conn, fake_client_factory):
     p = preview(conn, run2, 90, NOW)
     # all 14 are reused; the one new player belongs to the product run 1 skipped as already new-style
     assert (p.subjects, p.subjects_fresh, p.subjects_to_research) == (15, 14, 1)
+
+
+def test_reused_product_keeps_its_checks(conn, fake_client_factory):
+    run1 = prepared_run(conn, fake_client_factory)
+    pid = conn.execute("SELECT id FROM products WHERE run_id=? AND handle LIKE 'tee-higgins%'", (run1,)).fetchone()["id"]
+    complete_product(conn, pid, "<p>new</p><p>note</p>", "seo", flags=["no call to action"])
+    run2 = create_run(conn, FIX, "again.csv", include_drafts=True)
+    row = conn.execute("SELECT flags FROM products WHERE run_id=? AND handle LIKE 'tee-higgins%'", (run2,)).fetchone()
+    assert json.loads(row["flags"]) == ["no call to action"]
