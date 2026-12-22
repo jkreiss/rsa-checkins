@@ -35,16 +35,16 @@ def test_jersey_titles():
     assert title_for("jerseys", KEENAN_AUTH) == \
         "Keenan Allen Autographed Indianapolis Colts Authentic NFL White Mitchell & Ness Jersey - JSA"
     assert title_for("jerseys", KEENAN_CUSTOM) == \
-        "Keenan Allen Autographed Indianapolis Blue Throwback Football Jersey - JSA"
+        "Keenan Allen Autographed Indianapolis Blue Throwback Custom Football Jersey - JSA"
     assert title_for("jerseys", MUNOZ) == \
-        "Anthony Munoz Autographed Cincinnati Black Football Jersey HOF 98 Inscription - JSA"
-    assert title_for("jerseys", KAMARA) == "Alvin Kamara Autographed College Black Football Jersey - Beckett"
+        "Anthony Munoz Autographed Cincinnati Black Custom Football Jersey HOF 98 Inscription - JSA"
+    assert title_for("jerseys", KAMARA) == "Alvin Kamara Autographed College Black Custom Football Jersey - Beckett"
     hockey = _v(sport="Hockey", league="NHL", jersey_type="Custom", first="Philipp", last="Grubauer",
                 city="Washington", color="White", cert="Beckett")
-    assert title_for("jerseys", hockey) == "Philipp Grubauer Autographed Washington White Hockey Jersey - Beckett"
+    assert title_for("jerseys", hockey) == "Philipp Grubauer Autographed Washington White Custom Hockey Jersey - Beckett"
     showbiz = _v(sport="Entertainment", jersey_type="Custom", first="Andre", last="Reed", city="Buffalo",
                  color="Red", cert="JSA")
-    assert title_for("jerseys", showbiz) == "Andre Reed Autographed Buffalo Red Jersey - JSA"
+    assert title_for("jerseys", showbiz) == "Andre Reed Autographed Buffalo Red Custom Jersey - JSA"
 
 
 def test_other_tab_titles():
@@ -274,12 +274,29 @@ def test_authenticity_limited():
 
 
 def test_problems():
-    for raw, word in [(_raw(first=""), "name"), (_raw(cert=""), "cert"),
-                      (_raw(jersey_type="Replica"), "Custom or Authentic")]:
+    for raw, word in [(_raw(first=""), "name"), (_raw(cert=""), "cert")]:
         p = build(raw)
         assert isinstance(p, Problem), raw
         assert word in p.reason
         assert (p.tab, p.row) == ("jerseys", 9)
+
+
+@pytest.mark.parametrize("jersey_type,body", [
+    ("Nike Replica", "Buffalo Bills Nike Replica NFL White Jersey"),
+    ("On Field Authentic", "Buffalo Bills On Field Authentic NFL White Jersey"),
+    ("Nike Engineered Authentic", "Buffalo Bills Nike Engineered Authentic NFL White Jersey"),
+    ("", "Buffalo White Football Jersey"),
+])
+def test_jersey_type_goes_in_the_title(jersey_type, body):
+    v = _v(jersey_type=jersey_type, first="Jim", last="Kelly", city="Buffalo", mascot="Bills", color="White",
+           cert="JSA")
+    assert title_for("jerseys", v) == f"Jim Kelly Autographed {body} - JSA"
+
+
+def test_any_jersey_type_builds():
+    b = build(_raw(jersey_type="Replica"))
+    assert not isinstance(b, Problem)
+    assert "Replica" in b.columns["Tags"].split(", ")
 
 
 @pytest.mark.parametrize("value,out", [("$349.99", "349.99"), ("69.98999999999999", "69.99"),
@@ -310,9 +327,9 @@ def new_built(tmp_path):
 def test_new_layout_titles(new_built):
     titles = {k: b.title for k, b in new_built.items()}
     assert titles == {
-        "Mathis/Black Numbers": "Terance Mathis Autographed Atlanta White Black Numbers Football Jersey - JSA",
-        "Mathis/Red Numbers": "Terance Mathis Autographed Atlanta White Red Numbers Football Jersey - JSA",
-        "Clowney": "Jadeveon Clowney Autographed College Red Football Jersey - JSA",
+        "Mathis/Black Numbers": "Terance Mathis Autographed Atlanta White Black Numbers Custom Football Jersey - JSA",
+        "Mathis/Red Numbers": "Terance Mathis Autographed Atlanta White Red Numbers Custom Football Jersey - JSA",
+        "Clowney": "Jadeveon Clowney Autographed College Red Custom Football Jersey - JSA",
         "Semien": "Marcus Semien Autographed Texas Rangers Rawlings Official MLB World Series 2023 Baseball "
                   "23 WS Champs Inscription - Beckett",
         "Williams": "Dick Williams Autographed Official National League Baseball - JSA",
@@ -322,7 +339,7 @@ def test_new_layout_titles(new_built):
         "Tatis": "Fernando Tatis Autographed San Diego Padres Replica MLB Baseball Batting Helmet "
                  "El Nino Inscription - Beckett",
         "Wall": "John Wall Autographed Washington Wizards NBA Signature Series Wizards Logo Basketball - JSA",
-        "Grubauer": "Philipp Grubauer Autographed Washington White Framed Hockey Jersey - Beckett",
+        "Grubauer": "Philipp Grubauer Autographed Washington White Custom Framed Hockey Jersey - Beckett",
         "Cox": "Bobby Cox Autographed Atlanta Braves Fielding Baseball 8x10 Photo HOF 2014 Inscription - JSA",
         "Hoffman": "Trevor Hoffman Autographed Hall of Fame Postcard - JSA",
         "Hull": "Bobby Hull Autographed Chicago Blackhawks Funko - Beckett",
@@ -414,7 +431,7 @@ def test_photo_without_a_size_is_one_photo():
 
 @pytest.mark.parametrize("tab, kw, title", [
     ("jerseys", dict(jersey_type="Custom", city="Chicago", desc="Throwback Jersey"),
-     "Joe Smith Autographed Chicago Throwback Football Jersey - JSA"),
+     "Joe Smith Autographed Chicago Throwback Custom Football Jersey - JSA"),
     ("framed jerseys", dict(jersey_type="Authentic", city="Chicago", mascot="Bears", desc="Framed"),
      "Joe Smith Autographed Chicago Bears Authentic NFL Framed Jersey - JSA"),
     ("bs-balls", dict(sport="Baseball", league="MLB", style="OML", desc="World Series 2023 Baseball"),

@@ -87,11 +87,16 @@ def title_for(tab: str, v: dict) -> str:
     if tab in ("jerseys", "framed jerseys"):
         framed = "Framed" if tab == "framed jerseys" else ""
         place = "College" if _is_ncaa(v) else v["city"]
-        if v["jersey_type"].lower() == "authentic":
-            body = _join(place, v["mascot"], "Authentic", v["league"], v["color"], v["model"],
+        # The sheet's type always goes in the title. Custom (or blank) keeps the custom layout, without
+        # the mascot or league; any other type (Authentic, Nike Replica, On Field Authentic, ...) is a
+        # licensed team jersey, so it gets the mascot and league.
+        jersey_type = v["jersey_type"].strip()
+        if jersey_type and jersey_type.lower() != "custom":
+            body = _join(place, v["mascot"], jersey_type, v["league"], v["color"], v["model"],
                          _with_desc(desc, _join(framed, "Jersey")))
         else:
-            body = _join(place, v["color"], v["model"], _with_desc(desc, _join(framed, _sport_word(v), "Jersey")))
+            body = _join(place, v["color"], v["model"],
+                         _with_desc(desc, _join(jersey_type, framed, _sport_word(v), "Jersey")))
         body = _join(body, inscription)
     elif tab == "fs-helm":
         nfl = "NFL" if v["league"].strip().upper() == "NFL" else ""
@@ -299,9 +304,6 @@ def build(raw: RawRow) -> Built | Problem:
         return Problem(raw.tab, raw.row, name, "no cert")
     if raw.tab == "other" and not v["product"]:
         return Problem(raw.tab, raw.row, name, "no product; the title on this tab is built from it")
-    if raw.tab in ("jerseys", "framed jerseys") and v["jersey_type"].lower() not in ("custom", "authentic"):
-        return Problem(raw.tab, raw.row, name,
-                       f"jersey type is \"{v['jersey_type']}\"; it must be Custom or Authentic")
 
     warnings = []
     if not v["mascot"] and v["city"]:      # no team at all (a HOF ball, a movie item) is fine

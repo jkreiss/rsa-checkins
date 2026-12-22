@@ -171,7 +171,7 @@ def test_checkin_csv(conn, tmp_path):
     assert keenan["Body (HTML)"] == "<p>a</p>"
     assert keenan["SEO Title"] == "Keenan Allen Autographed Indianapolis Jersey - JSA Authentication"
     assert keenan["Image Src"] == ""
-    assert out[1]["Handle"] == f"{KEENAN.replace('colts-authentic-nfl-white-mitchell-ness', 'blue-throwback-football')}"
+    assert out[1]["Handle"] == f"{KEENAN.replace('colts-authentic-nfl-white-mitchell-ness', 'blue-throwback-custom-football')}"
 
 
 def test_checkin_csv_only_done(conn, tmp_path):
