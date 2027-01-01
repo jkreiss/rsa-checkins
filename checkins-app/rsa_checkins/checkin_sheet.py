@@ -27,7 +27,7 @@ _COMMON = {"date": "date", "sport": "sport", "league": "league", "product": "pro
            "c": "date", "b": "date", "desc": "desc"}
 # Read only where the main column is missing or blank (owner: "league" first, then "category1"; "WS", then "listed").
 FALLBACK_HEADERS = {"category1": "league", "listed": "ws"}
-_JERSEY_TABS = ("jerseys", "framed jerseys")      # their "type" is Custom / Authentic
+_JERSEY_TABS = ("jerseys", "framed jerseys")      # their "type" is the jersey type, used as written
 HEADER_MEANINGS = {tab: {**_COMMON, "rep/auth": "rep_auth",
                          "type": "jersey_type" if tab in _JERSEY_TABS else "style"} for tab in TABS}
 REQUIRED_HEADERS = ("first-name", "last-name", "cert")
