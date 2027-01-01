@@ -48,6 +48,15 @@ def test_meanings_per_tab(rows):
     assert _find(rows, "Griese").values["jersey_type"] == ""   # not a jerseys column
 
 
+def test_jersey_type_is_read_as_written(tmp_path):
+    path = make_workbook(tmp_path / "c.xlsx", extra={"jerseys": [
+        {"sport": "Football", "league": "NFL", "product": "Jersey", "type": "Signed Photo", "inv": 1,
+         "first-name": "Jim", "last-name": "Kelly", "team": "Buffalo", "mascot": "Bills", "cert": "JSA"},
+    ]})
+    rows = read_workbook(path).rows
+    assert _find(rows, "Kelly").values["jersey_type"] == "Signed Photo"
+
+
 def test_values_are_cleaned(rows):
     blount = _find(rows, "Blount").values
     assert blount["last"] == "Blount"

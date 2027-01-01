@@ -87,16 +87,12 @@ def title_for(tab: str, v: dict) -> str:
     if tab in ("jerseys", "framed jerseys"):
         framed = "Framed" if tab == "framed jerseys" else ""
         place = "College" if _is_ncaa(v) else v["city"]
-        # The sheet's type always goes in the title. Custom (or blank) keeps the custom layout, without
-        # the mascot or league; any other type (Authentic, Nike Replica, On Field Authentic, ...) is a
-        # licensed team jersey, so it gets the mascot and league.
+        # The sheet's type goes in the title as written. Mascot and league come from the row.
+        # The sport word fills in only when there is no mascot, so a hockey row still names the sport.
         jersey_type = v["jersey_type"].strip()
-        if jersey_type and jersey_type.lower() != "custom":
-            body = _join(place, v["mascot"], jersey_type, v["league"], v["color"], v["model"],
-                         _with_desc(desc, _join(framed, "Jersey")))
-        else:
-            body = _join(place, v["color"], v["model"],
-                         _with_desc(desc, _join(jersey_type, framed, _sport_word(v), "Jersey")))
+        sport = "" if v["mascot"].strip() else _sport_word(v)
+        body = _join(place, v["mascot"], jersey_type, v["league"], v["color"], v["model"],
+                     _with_desc(desc, _join(framed, sport, "Jersey")))
         body = _join(body, inscription)
     elif tab == "fs-helm":
         nfl = "NFL" if v["league"].strip().upper() == "NFL" else ""
@@ -206,13 +202,13 @@ def _bag(v: dict) -> str:
 def tags_for(tab: str, v: dict) -> str:
     code, bag, league, mascot, ptype = sport_code(v["sport"]), _bag(v), v["league"], v["mascot"], v["player_type"]
     if tab == "jerseys":
-        tags = ["Jerseys", ptype, mascot, v["jersey_type"], league, bag, code, "imported"]
+        tags = ["Jerseys", ptype, mascot, v["jersey_type"].strip(), league, bag, code, "imported"]
     elif tab == "framed jerseys":
-        tags = ["Framed Jerseys", ptype, mascot, v["jersey_type"], league, bag, code, "imported"]
+        tags = ["Framed Jerseys", ptype, mascot, v["jersey_type"].strip(), league, bag, code, "imported"]
     elif tab == "fs-helm":
-        # the newer sheet has no rep/auth column: an "Authentic ..." type means an authentic helmet
-        rep_auth = v["rep_auth"] or ("Authentic" if "authentic" in v["style"].lower() else "")
-        tags = [mascot, rep_auth, league, code, ptype, bag, "imported"]
+        # Older sheets have rep/auth. Newer sheets put the helmet type in the type column (style).
+        helmet_type = v["rep_auth"].strip() or v["style"].strip()
+        tags = [mascot, helmet_type, league, code, ptype, bag, "imported"]
     elif tab == "minis":
         tags = [mascot, league, ptype, bag, code]
     elif tab == "fb-balls":

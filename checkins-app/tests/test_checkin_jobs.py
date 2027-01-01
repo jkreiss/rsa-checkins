@@ -171,7 +171,31 @@ def test_checkin_csv(conn, tmp_path):
     assert keenan["Body (HTML)"] == "<p>a</p>"
     assert keenan["SEO Title"] == "Keenan Allen Autographed Indianapolis Jersey - JSA Authentication"
     assert keenan["Image Src"] == ""
-    assert out[1]["Handle"] == f"{KEENAN.replace('colts-authentic-nfl-white-mitchell-ness', 'blue-throwback-custom-football')}"
+    assert out[1]["Handle"] == f"{KEENAN.replace('authentic-nfl-white-mitchell-ness', 'custom-nfl-blue-throwback')}"
+
+
+def test_checkin_csv_keeps_a_jersey_type_from_the_sheet(conn, tmp_path):
+    replica = {"sport": "Football", "league": "NFL", "product": "Jersey", "type": "Replica",
+               "inv": 1, "first-name": "Jim", "last-name": "Kelly", "team": "Buffalo", "mascot": "Bills",
+               "color": "White", "cert": "JSA", "price": 10, "compare": 20, "WS": 5, "cost": 4, "weight": 32}
+    signed = {**replica, "type": "Signed Photo", "first-name": "Andre", "last-name": "Reed"}
+    run_id = _run(conn, tmp_path, {"jerseys": [replica, signed]})
+    rows = _products(conn, run_id)
+    kelly = next(p for p in rows if p["title"].startswith("Jim Kelly"))
+    reed = next(p for p in rows if p["title"].startswith("Andre Reed"))
+    assert kelly["title"] == "Jim Kelly Autographed Buffalo Bills Replica NFL White Jersey - JSA"
+    assert "Replica" in kelly["tags"].split(", ")
+    assert "Authentic" not in kelly["tags"].split(", ") and "Custom" not in kelly["tags"].split(", ")
+    assert reed["title"] == "Andre Reed Autographed Buffalo Bills Signed Photo NFL White Jersey - JSA"
+    assert "Signed Photo" in reed["tags"].split(", ")
+    for p in (kelly, reed):
+        complete_product(conn, p["id"], "<p>a</p>", p["seo_title"])
+    out, _ = _csv(build_checkin_csv(conn, run_id))
+    titles = {row["Title"] for row in out}
+    assert kelly["title"] in titles and reed["title"] in titles
+    tags = {row["Title"]: row["Tags"] for row in out}
+    assert "Replica" in tags[kelly["title"]].split(", ")
+    assert "Signed Photo" in tags[reed["title"]].split(", ")
 
 
 def test_checkin_csv_only_done(conn, tmp_path):
